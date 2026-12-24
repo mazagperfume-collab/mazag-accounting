@@ -1,12 +1,14 @@
 /* مزاج — محاسبة: كاش أوفلاين */
-var CACHE = 'mazag-acc-v1';
+var CACHE = 'mazag-acc-1.0.1';
 var ASSETS = [
-  './', './index.html', './css/app.css',
-  './js/core.js', './js/sync.js', './js/ui.js',
+  './', './index.html', './css/app.css?v=1.0.1',
+  './js/core.js?v=1.0.1', './js/sync.js?v=1.0.1', './js/ui.js?v=1.0.1',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'
 ];
 self.addEventListener('install', function (e) {
-  e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(ASSETS); }).then(function () { return self.skipWaiting(); }));
+  e.waitUntil(caches.open(CACHE).then(function (c) {
+    return Promise.all(ASSETS.map(function (u) { return c.add(new Request(u, { cache: 'reload' })); }));
+  }).then(function () { return self.skipWaiting(); }));
 });
 self.addEventListener('activate', function (e) {
   e.waitUntil(caches.keys().then(function (keys) {
