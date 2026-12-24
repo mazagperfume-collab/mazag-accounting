@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14110c">
+<title>مزاج — محاسبة</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><b>مزاج</b> <small>محاسبة</small></div>
+  <div class="grow"></div>
+  <span class="sync" id="syncState">محلي</span>
+  <button class="iconbtn" id="btnSync" title="مزامنة">⟳</button>
+</header>
+
+<nav class="nav" id="nav">
+  <a href="#/dash">الرئيسية</a>
+  <a href="#/invoices">الفواتير</a>
+  <a href="#/items">المخزون</a>
+  <a href="#/parties">العملاء والموردين</a>
+  <a href="#/cash">الخزينة والبنك</a>
+  <a href="#/journal">القيود</a>
+  <a href="#/accounts">دليل الحسابات</a>
+  <a href="#/reports">التقارير</a>
+  <a href="#/settings">الإعدادات</a>
+</nav>
+
+<main id="main"></main>
+<button class="fab" id="fab" title="إضافة">+</button>
+
+<div class="modal hidden" id="modal">
+  <div class="sheet" id="sheet"></div>
+</div>
+<div id="toast"></div>
+<div id="print"></div>
+
+<script src="js/core.js"></script>
+<script src="js/sync.js"></script>
+<script src="js/ui.js"></script>
+<script>
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('sw.js').catch(function () {});
+    });
+  }
+</script>
+</body>
+</html>
