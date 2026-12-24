@@ -162,7 +162,7 @@
       (opts.readonly ? ' readonly' : '') + '>';
   }
   function select(name, options, value) {
-    return '<select name="' + name + '">' + options.map(function (o) {
+    return '<select name="' + name + '" class="' + name + '">' + options.map(function (o) {
       var v = Array.isArray(o) ? o[0] : o, l = Array.isArray(o) ? o[1] : o;
       return '<option value="' + esc(v) + '"' + (String(v) === String(value) ? ' selected' : '') + '>' + esc(l) + '</option>';
     }).join('') + '</select>';
@@ -203,13 +203,16 @@
 
   function periodBar(onChange) {
     var p = period();
-    return '<div class="card"><div class="card-b" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end">' +
-      '<div class="field" style="flex:1;min-width:120px;margin:0"><label>من</label><input id="pFrom" value="' + C.fmtDate(p.from) + '" data-date></div>' +
-      '<div class="field" style="flex:1;min-width:120px;margin:0"><label>إلى</label><input id="pTo" value="' + C.fmtDate(p.to) + '" data-date></div>' +
-      '<button class="btn sm" id="pMonth">الشهر</button>' +
-      '<button class="btn sm" id="pYear">السنة</button>' +
-      '<button class="btn sm" id="pAll">الكل</button>' +
-      '</div></div>';
+    return '<div class="card"><div class="card-b">' +
+      '<div class="grid2">' +
+      '<div class="field" style="margin:0"><label>من تاريخ</label><input id="pFrom" value="' + C.fmtDate(p.from) + '" data-date></div>' +
+      '<div class="field" style="margin:0"><label>إلى تاريخ</label><input id="pTo" value="' + C.fmtDate(p.to) + '" data-date></div>' +
+      '</div>' +
+      '<div class="btn-row" style="margin-top:8px">' +
+      '<button class="btn sm" id="pMonth">هذا الشهر</button>' +
+      '<button class="btn sm" id="pYear">هذه السنة</button>' +
+      '<button class="btn sm" id="pAll">كل الفترات</button>' +
+      '</div></div></div>';
   }
   function wirePeriod(rootEl, onChange) {
     var f = $('#pFrom', rootEl), t = $('#pTo', rootEl);
@@ -332,12 +335,12 @@
       return '<button data-tab="' + t + '"' + (invTab === t ? ' class="active"' : '') + '>' + (t === 'all' ? 'الكل' : C.INV_TYPES[t].label) + '</button>';
     }).join('') + '</div>';
     html += '<div class="card"><div class="card-b tight">' + (list.length ?
-      '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>رقم</th><th>التاريخ</th><th>الطرف</th><th class="num">الصافي</th><th class="num">ض.ق.م</th><th class="num">الإجمالي</th></tr></thead><tbody>' +
+      '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>رقم</th><th>التاريخ</th><th>الطرف</th><th class="num hide-sm">الصافي</th><th class="num hide-sm">ض.ق.م</th><th class="num">الإجمالي</th></tr></thead><tbody>' +
       list.map(function (i) {
         var t = i.totals || C.invoiceTotals(i);
         return '<tr data-inv="' + i.id + '"><td>' + esc(i.no) + '<div style="font-size:11px;color:var(--muted)">' + C.INV_TYPES[i.type].label + '</div></td>' +
-          '<td>' + C.fmtDate(i.date) + '</td><td>' + esc(i.partyName || partyName(i.partyId) || '—') + '</td>' +
-          '<td class="num">' + money(t.subtotal) + '</td><td class="num">' + money(t.vat) + '</td><td class="num"><b>' + money(t.total) + '</b></td></tr>';
+          '<td>' + C.fmtDate(i.date) + '</td><td class="wrap">' + esc(i.partyName || partyName(i.partyId) || '—') + '</td>' +
+          '<td class="num hide-sm">' + money(t.subtotal) + '</td><td class="num hide-sm">' + money(t.vat) + '</td><td class="num"><b>' + money(t.total) + '</b></td></tr>';
       }).join('') + '</tbody></table></div>' : '<div class="empty">مفيش فواتير في التبويب ده</div>') + '</div></div>';
     main.innerHTML = html;
     main.addEventListener('click', function (e) {
@@ -408,7 +411,8 @@
         }
         function readLines() {
           return $$('.line-row', linesBox).map(function (row) {
-            var itemId = $('.liItem', row).value;
+            var sel = $('.liItem', row); if (!sel) return null;
+            var itemId = sel.value;
             var it = C.itemById(db, itemId);
             return {
               itemId: itemId, name: it ? it.name : '',
@@ -417,7 +421,7 @@
               vat: C.num($('.liVat', row).value),
               cost: it ? C.num(it.cost) : 0
             };
-          }).filter(function (l) { return l.itemId && l.qty; });
+          }).filter(function (l) { return l && l.itemId && l.qty; });
         }
         function recalc() {
           var ls = readLines();
@@ -459,13 +463,16 @@
       },
       onSave: function (root) {
         var f = readForm(root);
+        var saleNow = f.type === 'sale' || f.type === 'sale_return';
         var lines = $$('.line-row', $('#lines', root)).map(function (row) {
           var itemId = $('.liItem', row).value;
           var it = C.itemById(db, itemId);
+          var price = C.num($('.liPrice', row).value);
+          if (!price && it) price = saleNow ? C.num(it.salePrice) : C.num(it.cost);
           return {
             itemId: itemId, name: it ? it.name : '',
             qty: C.num($('.liQty', row).value),
-            price: C.num($('.liPrice', row).value),
+            price: price,
             vat: C.num($('.liVat', row).value)
           };
         }).filter(function (l) { return l.itemId && l.qty; });
