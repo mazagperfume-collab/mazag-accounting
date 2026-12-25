@@ -795,6 +795,73 @@
     };
   }
 
+
+  /* ---------- نسبة التركيز وحجم الزجاجة ---------- */
+  function oilDensity(db) {
+    var d = num((db.settings || {}).oilDensity);
+    return d > 0 ? d : 1;
+  }
+  /* كمية الزيت والكحول المحسوبة من الحجم والنسبة */
+  function mixQuantities(db, recipe) {
+    var size = num(recipe && recipe.sizeMl);
+    var pct = num(recipe && recipe.concPct);
+    var oil = itemById(db, recipe && recipe.oilItemId);
+    var alc = itemById(db, recipe && recipe.alcoholItemId);
+    var oilMl = r2(size * pct / 100);
+    var alcMl = r2(size - oilMl);
+    var dens = oilDensity(db);
+    var oilQty = null, oilGrams = null;
+    if (oil) {
+      if (unitFamily(oil.unit) === 'mass') {
+        oilGrams = r2(oilMl * dens);
+        oilQty = Math.round(toItemQty(oil, oilGrams, 'g') * 1000) / 1000;
+      } else {
+        oilQty = Math.round(toItemQty(oil, oilMl, 'ml') * 1000) / 1000;
+      }
+    }
+    var alcQty = alc ? Math.round(toItemQty(alc, alcMl, 'ml') * 1000) / 1000 : null;
+    return {
+      sizeMl: size, concPct: pct, oilMl: oilMl, alcMl: alcMl,
+      oilGrams: oilGrams, oilQty: oilQty, alcQty: alcQty,
+      oil: oil, alc: alc, density: dens
+    };
+  }
+  /* تحديث سطري الزيت والكحول في التركيبة حسب النسبة (ما لم يكن معدّل يدويًا) */
+  function applyRecipeMix(db, recipe) {
+    var m = mixQuantities(db, recipe);
+    if (!m.sizeMl || !m.concPct) return recipe;
+    recipe.items = recipe.items || [];
+    function put(role, itemId, qty) {
+      if (!itemId || qty === null) return;
+      var row = recipe.items.filter(function (l) { return l.role === role; })[0];
+      if (row) {
+        if (!row.manual) row.qty = qty;
+        row.itemId = itemId;
+      } else {
+        recipe.items.push({ itemId: itemId, qty: qty, role: role });
+      }
+    }
+    put('oil', recipe.oilItemId, m.oilQty);
+    put('alcohol', recipe.alcoholItemId, m.alcQty);
+    return recipe;
+  }
+  /* تكلفة الزيت والكحول منفصلين + الباقي */
+  function recipeBreakdown(db, recipe) {
+    var m = mixQuantities(db, recipe);
+    var rc = recipeCost(db, recipe);
+    var oilCost = 0, alcCost = 0, otherCost = 0;
+    rc.rows.forEach(function (r) {
+      var line = recipe.items.filter(function (l) { return l.itemId === r.itemId; })[0] || {};
+      if (line.role === 'oil') oilCost += r.line;
+      else if (line.role === 'alcohol') alcCost += r.line;
+      else otherCost += r.line;
+    });
+    return {
+      mix: m, rows: rc.rows, total: rc.total, unitCost: rc.unitCost,
+      oilCost: r2(oilCost), alcoholCost: r2(alcCost), otherCost: r2(otherCost)
+    };
+  }
+
   var Core = {
     uid: uid, num: num, r2: r2, money: money, qty: qty,
     todayISO: todayISO, isoOf: isoOf, fmtDate: fmtDate, parseDate: parseDate,
@@ -814,7 +881,8 @@
     unitsOf: unitsOf, toItemQty: toItemQty, toItemPrice: toItemPrice, qtyLabel: qtyLabel,
     recipeById: recipeById, recipeCost: recipeCost, productionNeeds: productionNeeds,
     productionCheck: productionCheck, saveProduction: saveProduction, deleteProduction: deleteProduction,
-    recipeMargin: recipeMargin
+    recipeMargin: recipeMargin, oilDensity: oilDensity, mixQuantities: mixQuantities,
+    applyRecipeMix: applyRecipeMix, recipeBreakdown: recipeBreakdown
   };
 
   root.Core = Core;

@@ -1243,18 +1243,21 @@
       var recs = (db.recipes || []);
       out.title = 'تكلفة المنتجات (التركيبات)';
       var rb = recs.map(function (r) {
-        var rc = C.recipeCost(db, r);
+        var bd = C.recipeBreakdown(db, r);
         var mg = C.recipeMargin(db, r);
         var pname = (C.itemById(db, r.productId) || {}).name || r.name;
-        var comps = rc.rows.map(function (x) { var it = C.itemById(db, x.itemId) || {}; return esc(x.name) + ' ' + C.qtyLabel(it, x.qty); }).join(' + ');
-        return '<tr><td class="wrap">' + esc(pname) + '<div style="font-size:11px;color:var(--muted)">' + comps + '</div></td>' +
-          '<td class="num">' + money(rc.unitCost) + '</td><td class="num">' + money(mg.price) + '</td>' +
+        var comps = bd.rows.map(function (x) { var it = C.itemById(db, x.itemId) || {}; return esc(x.name) + ' ' + C.qtyLabel(it, x.qty); }).join(' + ');
+        return '<tr><td class="wrap">' + esc(pname) + (C.num(r.concPct) ? ' <span class="pill gray">' + C.qty(r.concPct) + '%</span>' : '') +
+          '<div style="font-size:11px;color:var(--muted)">' + comps + '</div></td>' +
+          '<td class="num">' + money(bd.oilCost) + '</td><td class="num">' + money(bd.alcoholCost) + '</td>' +
+          '<td class="num">' + money(bd.unitCost) + '</td><td class="num">' + money(mg.price) + '</td>' +
           '<td class="num">' + money(mg.profit) + '</td><td class="num">' + money(mg.margin) + '%</td></tr>';
       }).join('');
-      out.html = '<div class="card"><div class="card-b tight"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>المنتج والمكونات</th><th class="num">تكلفة الوحدة</th><th class="num">سعر البيع</th><th class="num">الربح</th><th class="num">الهامش</th></tr></thead><tbody>' +
-        (rb || '<tr><td colspan="5" class="empty">مفيش تركيبات — اعمل تركيبة من شاشة التصنيع</td></tr>') + '</tbody></table></div></div></div>';
+      var rhead = '<tr><th>المنتج والنسبة والمكونات</th><th class="num">تكلفة الزيت</th><th class="num">تكلفة الكحول</th><th class="num">تكلفة الوحدة</th><th class="num">سعر البيع</th><th class="num">الربح</th><th class="num">الهامش</th></tr>';
+      out.html = '<div class="card"><div class="card-b tight"><div class="tbl-wrap"><table class="tbl"><thead>' + rhead + '</thead><tbody>' +
+        (rb || '<tr><td colspan="7" class="empty">مفيش تركيبات — اعمل تركيبة من شاشة التصنيع</td></tr>') + '</tbody></table></div></div></div>';
       out.print = docHead('تكلفة المنتجات (التركيبات)', 'كما في ' + C.fmtDate(today())) +
-        '<table><thead><tr><th>المنتج والمكونات</th><th>تكلفة الوحدة</th><th>سعر البيع</th><th>الربح</th><th>الهامش</th></tr></thead><tbody>' + rb + '</tbody></table>';
+        '<table><thead>' + rhead + '</thead><tbody>' + rb + '</tbody></table>';
     }
     if (reportType === 'stock') {
       var items = db.items.slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'ar'); });
@@ -1288,6 +1291,8 @@
       fld('العنوان', input('address', s.address)) +
       '<div class="grid3">' + fld('السجل الضريبي', input('taxNo', s.taxNo)) + fld('العملة', input('currency', s.currency)) +
       fld('نسبة ض.ق.م %', input('vatRate', s.vatRate, { num: true })) + '</div>' +
+      fld('كثافة الزيت (جم/مل)', input('oilDensity', s.oilDensity || 1, { num: true }),
+        'افتراضي 1 يعني 1 مل = 1 جم. لو الزيت أخف أو أتقل من الماء، حط الرقم الصح.') +
       '<button class="btn primary" id="saveCo">حفظ بيانات الشركة</button></div></div>';
 
     html += '<div class="card"><div class="card-h"><h2>المزامنة بين الموبايل واللاب</h2></div><div class="card-b">' +
@@ -1329,6 +1334,7 @@
       var f = readForm(main);
       s.company = f.company; s.phone = f.phone; s.address = f.address;
       s.taxNo = f.taxNo; s.currency = f.currency || 'ج.م'; s.vatRate = C.num(f.vatRate);
+      s.oilDensity = C.num(f.oilDensity) > 0 ? C.num(f.oilDensity) : 1;
       save(); toast('اتحفظت بيانات الشركة');
     };
     $('#saveSync').onclick = function () {
@@ -1548,7 +1554,8 @@
           var rc = C.recipeCost(db, r), mg = C.recipeMargin(db, r);
           var p = C.itemById(db, r.productId) || {};
           return '<tr data-recipe="' + r.id + '"><td class="wrap">' + esc(p.name || r.name) +
-            '<div style="font-size:11px;color:var(--muted)">' + rc.rows.length + ' مكون' + (C.num(r.wastePct) ? ' • هالك ' + C.num(r.wastePct) + '%' : '') + '</div></td>' +
+            (C.num(r.concPct) ? ' <span class="pill gray">' + C.qty(r.concPct) + '%</span>' : '') +
+            '<div style="font-size:11px;color:var(--muted)">' + (C.num(r.sizeMl) ? C.qty(r.sizeMl) + ' مل • ' : '') + rc.rows.length + ' مكون' + (C.num(r.wastePct) ? ' • هالك ' + C.num(r.wastePct) + '%' : '') + '</div></td>' +
             '<td class="num">' + money(rc.unitCost) + '</td><td class="num">' + money(mg.price) + '</td>' +
             '<td class="num hide-sm" style="color:' + (mg.margin >= 0 ? 'var(--green)' : 'var(--red)') + '">' + money(mg.margin) + '%</td></tr>';
         }).join('') + '</tbody></table></div>' : '<div class="empty">مفيش تركيبات لسه — اضغط «+ تركيبة» وحدد مكونات المنتج</div>') + '</div></div>';
@@ -1595,11 +1602,21 @@
     var body = fld('المنتج النهائي', select('productId', productOptions(), r ? r.productId : '')) +
       fld('اسم التركيبة', input('name', r ? r.name : '', { ph: 'مثال: عود رويال 50 مل' })) +
       '<div class="grid2">' +
+      fld('حجم الزجاجة (مل)', input('sizeMl', r && r.sizeMl ? r.sizeMl : '', { num: true }), 'مثال: 50') +
+      fld('نسبة التركيز %', input('concPct', r && r.concPct ? r.concPct : '', { num: true }), '30 أو 28 أو أي نسبة') +
+      '</div>' +
+      '<div class="grid2">' +
+      fld('الزيت', select('oilItemId', compOptions(), r ? r.oilItemId : '')) +
+      fld('الكحول', select('alcoholItemId', compOptions(), r ? r.alcoholItemId : '')) +
+      '</div>' +
+      '<div id="mixBox"></div>' +
+      '<div class="grid2">' +
       fld('الناتج من التركيبة', input('outputQty', r ? r.outputQty : 1, { num: true }), 'عدد الوحدات') +
       fld('الهالك %', input('wastePct', r ? r.wastePct : 0, { num: true }), 'زيادة على المكونات') +
       '</div>' +
       '<div class="field"><label>المكونات</label><div class="lines" id="rLines"></div>' +
-      '<button class="btn sm" id="addComp" style="margin-top:8px">+ مكوّن</button></div>' +
+      '<button class="btn sm" id="addComp" style="margin-top:8px">+ مكوّن (زجاجة، غطاء، بخاخ…)</button>' +
+      '<button class="btn sm" id="remix" style="margin-top:8px;margin-right:6px">إعادة حساب النسبة</button></div>' +
       '<div class="totbox"><div class="row"><span>تكلفة الدفعة</span><span id="rTot">0.00</span></div>' +
       '<div class="row total"><span>تكلفة الوحدة</span><span id="rUnit">0.00</span></div></div>' +
       '<div class="err" id="rErr"></div>';
@@ -1611,15 +1628,26 @@
           var it = C.itemById(db, $('.rItem', row).value);
           var uEl = $('.rUnit', row);
           var u = uEl ? uEl.value : (it ? it.unit : 'pc');
-          return { itemId: it ? it.id : '', qty: C.toItemQty(it || {}, C.num($('.rQty', row).value), u) };
+          var o = {
+            itemId: it ? it.id : '',
+            qty: C.toItemQty(it || {}, C.num($('.rQty', row).value), u)
+          };
+          if (row.getAttribute('data-role')) o.role = row.getAttribute('data-role');
+          if (row.getAttribute('data-manual') === '1') o.manual = true;
+          return o;
         }).filter(function (l) { return l.itemId && l.qty; });
         if (!items.length) { $('#rErr', root).textContent = 'ضيف مكون واحد على الأقل'; return false; }
         var obj = r || { id: C.uid('rec'), updatedAt: 1 };
         obj.productId = f.productId;
         obj.name = f.name || (C.itemById(db, f.productId) || {}).name || 'تركيبة';
+        obj.sizeMl = C.num(f.sizeMl);
+        obj.concPct = C.num(f.concPct);
+        obj.oilItemId = f.oilItemId || null;
+        obj.alcoholItemId = f.alcoholItemId || null;
         obj.outputQty = C.num(f.outputQty) || 1;
         obj.wastePct = C.num(f.wastePct);
         obj.items = items;
+        if (obj.sizeMl && obj.concPct) C.applyRecipeMix(db, obj);
         obj.updatedAt = Date.now();
         if (!r) db.recipes.push(obj);
         save(); toast('اتحفظت التركيبة');
@@ -1641,11 +1669,51 @@
           $('#rTot', root).textContent = money(tot);
           $('#rUnit', root).textContent = money(tot / out) + ' ' + cur();
         }
-        function add(line) {
+        function findRow(role) {
+          return $$('.rrow', box).filter(function (x) { return x.getAttribute('data-role') === role; })[0];
+        }
+        function setRow(role, itemId, value, unit) {
+          if (!itemId) return;
+          var row = findRow(role);
+          if (row && row.getAttribute('data-manual') === '1') return;
+          if (!row) {
+            var empties = $$('.rrow', box).filter(function (x) {
+              return !x.getAttribute('data-role') && !$('.rItem', x).value;
+            });
+            row = empties.length ? empties[0] : add(null, role);
+            row.setAttribute('data-role', role);
+          }
+          var sel = $('.rItem', row);
+          sel.value = itemId;
+          var us = $('.rUnit', row);
+          us.innerHTML = C.unitsOf(C.itemById(db, itemId) || {}).map(function (k) {
+            return '<option value="' + k + '">' + C.UNITS[k].label + '</option>';
+          }).join('');
+          us.value = unit;
+          $('.rQty', row).value = C.money(value).replace(/\.00$/, '');
+          recalc();
+        }
+        function mix() {
+          var size = C.num($('[name=sizeMl]', root).value);
+          var pct = C.num($('[name=concPct]', root).value);
+          var oilId = $('[name=oilItemId]', root).value;
+          var alcId = $('[name=alcoholItemId]', root).value;
+          var mb = $('#mixBox', root);
+          if (!size || !pct) { mb.innerHTML = ''; return null; }
+          var m = C.mixQuantities(db, { sizeMl: size, concPct: pct, oilItemId: oilId, alcoholItemId: alcId });
+          mb.innerHTML = '<div class="hint" style="background:#faf8f3;border:1px solid var(--line);border-radius:10px;padding:8px;font-size:12.5px">' +
+            '<b>' + C.qty(size) + ' مل × ' + C.qty(pct) + '%</b> ← الزيت <b>' + C.qty(m.oilMl) + ' مل</b>' +
+            (m.oilGrams !== null ? ' (' + C.qty(m.oilGrams) + ' جم بكثافة ' + C.qty(m.density) + ')' : '') +
+            ' • الكحول <b>' + C.qty(m.alcMl) + ' مل</b></div>';
+          return m;
+        }
+        function add(line, role) {
           var it0 = line ? C.itemById(db, line.itemId) : null;
           var row = document.createElement('div');
           row.className = 'line-row rrow';
-          row.style.gridTemplateColumns = '1fr 58px 54px 62px 26px';
+          row.style.gridTemplateColumns = '1fr 56px 52px 60px 26px';
+          if (role) row.setAttribute('data-role', role);
+          if (line && line.manual) row.setAttribute('data-manual', '1');
           row.innerHTML = select('rItem', compOptions(), line ? line.itemId : '') +
             '<input class="rQty num-in" inputmode="decimal" value="' + (line ? C.qty(line.qty) : '1') + '">' +
             select('rUnit', (it0 ? C.unitsOf(it0) : ['pc']).map(function (k) { return [k, C.UNITS[k].label]; }), it0 ? C.unitCode(it0.unit) : 'pc') +
@@ -1661,14 +1729,39 @@
             }
             recalc();
           });
-          row.addEventListener('input', recalc);
+          row.addEventListener('input', function (e) {
+            if (e.target.classList.contains('rQty') && row.getAttribute('data-role')) row.setAttribute('data-manual', '1');
+            recalc();
+          });
           row.addEventListener('change', recalc);
           $('.del', row).onclick = function () { row.remove(); recalc(); };
           recalc();
+          return row;
+        }
+        function applyMix() {
+          var m = mix();
+          if (!m) return;
+          if (m.oil) {
+            if (C.unitFamily(m.oil.unit) === 'mass') setRow('oil', m.oil.id, m.oilGrams, 'g');
+            else setRow('oil', m.oil.id, m.oilMl, 'ml');
+          }
+          if (m.alc) setRow('alcohol', m.alc.id, m.alcMl, 'ml');
         }
         $('#addComp', root).onclick = function () { add(null); };
+        $('#remix', root).onclick = function () {
+          $$('.rrow', root).forEach(function (row) { row.removeAttribute('data-manual'); });
+          applyMix();
+        };
+        ['sizeMl', 'concPct', 'oilItemId', 'alcoholItemId'].forEach(function (n) {
+          var el = $('[name=' + n + ']', root);
+          if (!el) return;
+          el.addEventListener('change', function () { applyMix(); });
+          if (el.tagName === 'INPUT') el.addEventListener('input', function () { mix(); });
+        });
         $('[name=outputQty]', root).addEventListener('input', recalc);
-        if (r && r.items && r.items.length) r.items.forEach(add); else add(null);
+        if (r && r.items && r.items.length) r.items.forEach(function (l) { add(l, l.role); });
+        else add(null);
+        if (r && r.sizeMl && r.concPct) mix();
         if (r) {
           var b = document.createElement('button');
           b.className = 'btn danger block'; b.textContent = 'حذف التركيبة'; b.style.marginTop = '8px';
