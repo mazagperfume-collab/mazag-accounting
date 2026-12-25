@@ -1728,11 +1728,10 @@
             return '<tr' + (bad ? ' style="background:#fdeceb"' : '') + '><td class="wrap">' + esc(n.name) + '</td>' +
               '<td class="num">' + esc(C.qtyLabel(it, n.need)) + '</td>' +
               '<td class="num">' + esc(C.qtyLabel(it, n.have)) + '</td>' +
-              '<td class="num">' + money(n.line) + '</td>' +
               '<td class="num" style="color:' + (bad ? 'var(--red)' : 'var(--green)') + '">' + (bad ? 'ناقص ' + C.qty(n.short) : 'متاح') + '</td></tr>';
           }).join('');
-          box.innerHTML = '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>المكوّن</th><th class="num">المطلوب</th><th class="num">المتاح</th><th class="num">التكلفة</th><th class="num">الحالة</th></tr></thead><tbody>' + rows + '</tbody>' +
-            '<tfoot><tr><td colspan="3">إجمالي التكلفة</td><td class="num">' + money(chk.totalCost) + '</td><td class="num">' + money(chk.unitCost) + '</td></tr></tfoot></table></div>' +
+          box.innerHTML = '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>المكوّن</th><th class="num">المطلوب</th><th class="num">المتاح</th><th class="num">الحالة</th></tr></thead><tbody>' + rows + '</tbody>' +
+            '<tfoot><tr><td colspan="2">إجمالي التكلفة</td><td class="num">' + money(chk.totalCost) + '</td><td class="num">' + money(chk.unitCost) + '/وحدة</td></tr></tfoot></table></div>' +
             (chk.ok ? '<div class="hint" style="color:var(--green)">المخزون كافي ✓ — تكلفة الوحدة ' + money(chk.unitCost) + ' ' + cur() + '</div>'
                     : '<div class="hint" style="color:var(--red)">فيه مكونات ناقصة — لازم توفّرها الأول</div>');
         }
