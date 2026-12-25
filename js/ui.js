@@ -1242,22 +1242,33 @@
     if (reportType === 'recipe') {
       var recs = (db.recipes || []);
       out.title = 'تكلفة المنتجات (التركيبات)';
-      var rb = recs.map(function (r) {
+      var rbd = recs.map(function (r) {
         var bd = C.recipeBreakdown(db, r);
         var mg = C.recipeMargin(db, r);
         var pname = (C.itemById(db, r.productId) || {}).name || r.name;
         var comps = bd.rows.map(function (x) { var it = C.itemById(db, x.itemId) || {}; return esc(x.name) + ' ' + C.qtyLabel(it, x.qty); }).join(' + ');
-        return '<tr><td class="wrap">' + esc(pname) + (C.num(r.concPct) ? ' <span class="pill gray">' + C.qty(r.concPct) + '%</span>' : '') +
-          '<div style="font-size:11px;color:var(--muted)">' + comps + '</div></td>' +
-          '<td class="num">' + money(bd.oilCost) + '</td><td class="num">' + money(bd.alcoholCost) + '</td>' +
-          '<td class="num">' + money(bd.unitCost) + '</td><td class="num">' + money(mg.price) + '</td>' +
-          '<td class="num">' + money(mg.profit) + '</td><td class="num">' + money(mg.margin) + '%</td></tr>';
+        return { pname: pname, conc: C.num(r.concPct), size: C.num(r.sizeMl), comps: comps, bd: bd, mg: mg };
+      });
+      var rowsM = rbd.map(function (x) {
+        return '<tr><td class="wrap">' + esc(x.pname) + (x.conc ? ' <span class="pill gray">' + C.qty(x.conc) + '%</span>' : '') +
+          '<div style="font-size:11px;color:var(--muted)">زيت ' + money(x.bd.oilCost) + ' • كحول ' + money(x.bd.alcoholCost) +
+          ' • باقي ' + money(x.bd.otherCost) + (x.size ? ' • ' + C.qty(x.size) + ' مل' : '') + '</div></td>' +
+          '<td class="num">' + money(x.bd.unitCost) + '</td><td class="num">' + money(x.mg.price) + '</td>' +
+          '<td class="num" style="color:' + (x.mg.margin >= 0 ? 'var(--green)' : 'var(--red)') + '">' + money(x.mg.margin) + '%</td></tr>';
       }).join('');
-      var rhead = '<tr><th>المنتج والنسبة والمكونات</th><th class="num">تكلفة الزيت</th><th class="num">تكلفة الكحول</th><th class="num">تكلفة الوحدة</th><th class="num">سعر البيع</th><th class="num">الربح</th><th class="num">الهامش</th></tr>';
-      out.html = '<div class="card"><div class="card-b tight"><div class="tbl-wrap"><table class="tbl"><thead>' + rhead + '</thead><tbody>' +
-        (rb || '<tr><td colspan="7" class="empty">مفيش تركيبات — اعمل تركيبة من شاشة التصنيع</td></tr>') + '</tbody></table></div></div></div>';
+      var rowsP = rbd.map(function (x) {
+        return '<tr><td>' + esc(x.pname) + (x.conc ? ' — ' + C.qty(x.conc) + '%' : '') +
+          '<div style="font-size:10px;color:#555">' + x.comps + '</div></td>' +
+          '<td class="num">' + money(x.bd.oilCost) + '</td><td class="num">' + money(x.bd.alcoholCost) + '</td>' +
+          '<td class="num">' + money(x.bd.unitCost) + '</td><td class="num">' + money(x.mg.price) + '</td>' +
+          '<td class="num">' + money(x.mg.profit) + '</td><td class="num">' + money(x.mg.margin) + '%</td></tr>';
+      }).join('');
+      out.html = '<div class="card"><div class="card-b tight"><div class="tbl-wrap"><table class="tbl">' +
+        '<thead><tr><th>المنتج</th><th class="num">تكلفة الوحدة</th><th class="num">سعر البيع</th><th class="num">الهامش</th></tr></thead><tbody>' +
+        (rowsM || '<tr><td colspan="4" class="empty">مفيش تركيبات — اعمل تركيبة من شاشة التصنيع</td></tr>') + '</tbody></table></div></div></div>' +
+        '<div class="hint" style="margin:0 2px">التفصيل الكامل (تكلفة الزيت والكحول منفصلين) في الطباعة.</div>';
       out.print = docHead('تكلفة المنتجات (التركيبات)', 'كما في ' + C.fmtDate(today())) +
-        '<table><thead>' + rhead + '</thead><tbody>' + rb + '</tbody></table>';
+        '<table><thead><tr><th>المنتج والنسبة والمكونات</th><th>تكلفة الزيت</th><th>تكلفة الكحول</th><th>تكلفة الوحدة</th><th>سعر البيع</th><th>الربح</th><th>الهامش</th></tr></thead><tbody>' + rowsP + '</tbody></table>';
     }
     if (reportType === 'stock') {
       var items = db.items.slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'ar'); });

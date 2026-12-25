@@ -1,8 +1,8 @@
 /* مزاج — محاسبة: كاش أوفلاين */
-var CACHE = 'mazag-acc-1.2.0';
+var CACHE = 'mazag-acc-1.2.1';
 var ASSETS = [
-  './', './index.html', './css/app.css?v=1.2.0',
-  './js/core.js?v=1.2.0', './js/sync.js?v=1.2.0', './js/ui.js?v=1.2.0',
+  './', './index.html', './css/app.css?v=1.2.1',
+  './js/core.js?v=1.2.1', './js/sync.js?v=1.2.1', './js/ui.js?v=1.2.1',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'
 ];
 self.addEventListener('install', function (e) {
