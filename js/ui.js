@@ -10,8 +10,12 @@
   /* ---------- تخزين ---------- */
   function normalize(db) {
     var base = C.emptyDb();
-    ['accounts', 'entries', 'invoices', 'items', 'moves', 'parties', 'payments', 'cash'].forEach(function (k) {
+    ['accounts', 'entries', 'invoices', 'items', 'moves', 'parties', 'payments', 'cash', 'recipes', 'productions'].forEach(function (k) {
       if (!Array.isArray(db[k])) db[k] = base[k];
+    });
+    (db.items || []).forEach(function (it) {
+      var code = C.unitCode(it.unit);
+      if (it.unit !== code) it.unit = code;
     });
     if (!db.settings || typeof db.settings !== 'object') db.settings = base.settings;
     if (!db.counters) db.counters = {};
@@ -122,7 +126,7 @@
   var ROUTES = {
     dash: renderDash, invoices: renderInvoices, items: renderItems, parties: renderParties,
     cash: renderCash, journal: renderJournal, accounts: renderAccounts, reports: renderReports,
-    settings: renderSettings
+    manufacturing: renderManufacturing, settings: renderSettings
   };
   function go(hash) { location.hash = hash; }
   function route() {
@@ -280,6 +284,7 @@
       '<button class="btn" data-act="new-expense">مصروف</button>' +
       '<button class="btn" data-act="new-item">صنف جديد</button>' +
       '<button class="btn" data-act="new-entry">قيد يدوي</button>' +
+      '<button class="btn" data-act="new-prod">أمر تصنيع</button>' +
       '</div></div></div>';
     html += '<div class="card"><div class="card-h"><h2>آخر الفواتير</h2><a class="btn sm" href="#/invoices">الكل</a></div><div class="card-b tight">' +
       (lastInv.length ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>رقم</th><th>التاريخ</th><th>النوع</th><th>الطرف</th><th class="num">الإجمالي</th></tr></thead><tbody>' +
@@ -305,6 +310,7 @@
         if (a === 'new-expense') openPayment(null, 'expense');
         if (a === 'new-item') openItem(null);
         if (a === 'new-entry') openEntry(null);
+        if (a === 'new-prod') openProduction(null);
       }
       var r = e.target.closest('[data-inv]');
       if (r) viewInvoice(r.getAttribute('data-inv'));
@@ -387,11 +393,17 @@
       okText: 'حفظ',
       after: function (root) {
         var linesBox = $('#lines', root);
+        function unitOpts(it) {
+          var u = it ? C.unitsOf(it) : ['pc'];
+          return u.map(function (k) { return [k, C.UNITS[k].label]; });
+        }
         function addLine(line) {
           var row = document.createElement('div');
-          row.className = 'line-row';
+          row.className = 'line-row inv';
+          var it0 = line ? C.itemById(db, line.itemId) : null;
           row.innerHTML = select('liItem', itemOpts, line ? line.itemId : '') +
             '<input class="liQty num-in" inputmode="decimal" value="' + (line ? C.qty(line.qty) : '1') + '">' +
+            select('liUnit', unitOpts(it0), it0 ? C.unitCode(it0.unit) : 'pc') +
             '<input class="liPrice num-in" inputmode="decimal" value="' + (line ? money(line.price) : '0') + '">' +
             '<input class="liVat num-in" inputmode="decimal" value="' + (line ? C.num(line.vat) : vatDefault) + '">' +
             '<button class="del" type="button">×</button>';
@@ -400,6 +412,9 @@
           sel.addEventListener('change', function () {
             var it = C.itemById(db, sel.value);
             if (it) {
+              var us = $('.liUnit', row);
+              us.innerHTML = unitOpts(it).map(function (o) { return '<option value="' + o[0] + '">' + esc(o[1]) + '</option>'; }).join('');
+              us.value = C.unitCode(it.unit);
               var price = isSale ? C.num(it.salePrice) : C.num(it.cost);
               if (price) $('.liPrice', row).value = money(price);
             }
@@ -414,10 +429,12 @@
             var sel = $('.liItem', row); if (!sel) return null;
             var itemId = sel.value;
             var it = C.itemById(db, itemId);
+            var uEl = $('.liUnit', row);
+            var u = uEl ? uEl.value : (it ? it.unit : 'pc');
             return {
               itemId: itemId, name: it ? it.name : '',
-              qty: C.num($('.liQty', row).value),
-              price: C.num($('.liPrice', row).value),
+              qty: C.toItemQty(it || {}, C.num($('.liQty', row).value), u),
+              price: C.toItemPrice(it || {}, C.num($('.liPrice', row).value), u),
               vat: C.num($('.liVat', row).value),
               cost: it ? C.num(it.cost) : 0
             };
@@ -467,12 +484,14 @@
         var lines = $$('.line-row', $('#lines', root)).map(function (row) {
           var itemId = $('.liItem', row).value;
           var it = C.itemById(db, itemId);
+          var uEl = $('.liUnit', row);
+          var u = uEl ? uEl.value : (it ? it.unit : 'pc');
           var price = C.num($('.liPrice', row).value);
           if (!price && it) price = saleNow ? C.num(it.salePrice) : C.num(it.cost);
           return {
             itemId: itemId, name: it ? it.name : '',
-            qty: C.num($('.liQty', row).value),
-            price: price,
+            qty: C.toItemQty(it || {}, C.num($('.liQty', row).value), u),
+            price: C.toItemPrice(it || {}, price, u),
             vat: C.num($('.liVat', row).value)
           };
         }).filter(function (l) { return l.itemId && l.qty; });
@@ -522,14 +541,14 @@
     var html = pageTitle('المخزون', list.length + ' صنف • قيمة المخزون ' + money(total) + ' ' + cur(),
       '<button class="btn gold" id="newItem">+ صنف</button>');
     html += '<div class="card"><div class="card-b tight">' + (list.length ?
-      '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الكود</th><th>الصنف</th><th>النوع</th><th class="num">المخزون</th><th class="num">التكلفة</th><th class="num">القيمة</th></tr></thead><tbody>' +
+      '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الكود</th><th>الصنف</th><th>النوع</th><th class="num">المخزون</th><th class="num">التكلفة</th><th class="num hide-sm">القيمة</th></tr></thead><tbody>' +
       list.map(function (i) {
         var q = C.stockOf(db, i.id);
         return '<tr data-item="' + i.id + '"><td>' + esc(i.code || '') + '</td><td>' + esc(i.name) +
           (C.num(i.minQty) > 0 && q <= C.num(i.minQty) ? ' <span class="pill ret">تحت الحد</span>' : '') +
           '</td><td>' + esc((C.ITEM_CATS.find(function (c) { return c[0] === i.cat; }) || ['', 'أخرى'])[1]) + '</td>' +
-          '<td class="num">' + C.qty(q) + ' ' + esc(i.unit || '') + '</td><td class="num">' + money(i.cost) + '</td>' +
-          '<td class="num">' + money(q * C.num(i.cost)) + '</td></tr>';
+          '<td class="num">' + esc(C.qtyLabel(i, q)) + '</td><td class="num">' + money(i.cost) + ' / ' + esc(C.unitLabel(i.unit)) + '</td>' +
+          '<td class="num hide-sm">' + money(q * C.num(i.cost)) + '</td></tr>';
       }).join('') + '</tbody></table></div>' : '<div class="empty">مفيش أصناف — ضيف الزيوت والزجاجات والكحول والمنتج النهائي</div>') +
       '</div></div>';
     main.innerHTML = html;
@@ -547,12 +566,15 @@
       fld('النوع', select('cat', C.ITEM_CATS, it ? it.cat : 'oil')) +
       '</div>' +
       fld('اسم الصنف', input('name', it ? it.name : '')) +
-      '<div class="grid3">' +
-      fld('الوحدة', input('unit', it ? it.unit : 'قطعة', { ph: 'قطعة / كجم / لتر' })) +
+      '<div class="grid2">' +
+      fld('وحدة القياس', select('unit', Object.keys(C.UNITS).map(function (k) { return [k, C.UNITS[k].label]; }), it ? C.unitCode(it.unit) : 'pc'), 'الزيت بالجرام، الكحول بالمل، الزجاجة بالقطعة. والتطبيق بيحوّل لوحده: كيلو = 1,000 جرام، لتر = 1,000 مل.') +
       fld('سعر البيع', input('salePrice', it ? it.salePrice : 0, { num: true })) +
-      fld('الحد الأدنى', input('minQty', it ? it.minQty : 0, { num: true })) +
       '</div>' +
-      (it ? '<div class="hint">المخزون الحالي: ' + C.qty(C.stockOf(db, it.id)) + ' • متوسط التكلفة: ' + money(it.cost) + '</div>' : '') +
+      '<div class="grid2">' +
+      fld('الحد الأدنى للمخزون', input('minQty', it ? it.minQty : 0, { num: true })) +
+      fld('تكلفة الوحدة', input('cost', it ? it.cost : 0, { num: true }), 'بتتحسب تلقائي من الشراء والتصنيع — تقدر تعدلها') +
+      '</div>' +
+      (it ? '<div class="hint">المخزون الحالي: ' + C.qtyLabel(it, C.stockOf(db, it.id)) + ' • متوسط التكلفة: ' + money(it.cost) + ' للـ' + C.unitLabel(it.unit) + '</div>' : '') +
       '<div class="btn-row" style="margin-top:10px">' +
       '<button class="btn sm" data-stock="in">إضافة مخزون</button>' +
       '<button class="btn sm" data-stock="out">صرف مخزون</button>' +
@@ -564,8 +586,9 @@
         var f = readForm(root);
         if (!f.name) { toast('اكتب اسم الصنف', true); return false; }
         var obj = it || { id: C.uid('it'), cost: 0, updatedAt: 1 };
-        obj.code = f.code; obj.name = f.name; obj.cat = f.cat; obj.unit = f.unit;
+        obj.code = f.code; obj.name = f.name; obj.cat = f.cat; obj.unit = C.unitCode(f.unit);
         obj.salePrice = C.num(f.salePrice); obj.minQty = C.num(f.minQty);
+        if (f.cost !== '' && f.cost !== undefined) obj.cost = C.num(f.cost);
         obj.updatedAt = Date.now();
         if (!it) db.items.push(obj);
         save();
@@ -1074,7 +1097,7 @@
     var types = [
       ['trial', 'ميزان المراجعة'], ['pl', 'قائمة الدخل (أرباح وخسائر)'], ['bs', 'الميزانية العمومية'],
       ['ledger', 'دفتر الأستاذ'], ['statement', 'كشف حساب عميل/مورد'], ['vat', 'تقرير ضريبة القيمة المضافة'],
-      ['sales', 'تحليل المبيعات'], ['stock', 'جرد المخزون وقيمته']
+      ['sales', 'تحليل المبيعات'], ['stock', 'جرد المخزون وقيمته'], ['recipe', 'تكلفة المنتجات (التركيبات)']
     ];
     var html = pageTitle('التقارير', 'اختر التقرير والفترة', '');
     html += periodBar();
@@ -1215,6 +1238,23 @@
         '</tbody><tfoot><tr><td colspan="2">الإجمالي</td><td class="num">' + money(tot.s) + '</td><td class="num">' + money(tot.c) + '</td><td class="num">' + money(tot.s - tot.c) + '</td><td></td></tr></tfoot></table></div></div></div>';
       out.print = docHead('تحليل المبيعات', C.periodLabel(p.from, p.to)) +
         '<table><thead><tr><th>الصنف</th><th>الكمية</th><th>المبيعات</th><th>التكلفة</th><th>الربح</th></tr></thead><tbody>' + body4 + '</tbody></table>';
+    }
+    if (reportType === 'recipe') {
+      var recs = (db.recipes || []);
+      out.title = 'تكلفة المنتجات (التركيبات)';
+      var rb = recs.map(function (r) {
+        var rc = C.recipeCost(db, r);
+        var mg = C.recipeMargin(db, r);
+        var pname = (C.itemById(db, r.productId) || {}).name || r.name;
+        var comps = rc.rows.map(function (x) { var it = C.itemById(db, x.itemId) || {}; return esc(x.name) + ' ' + C.qtyLabel(it, x.qty); }).join(' + ');
+        return '<tr><td class="wrap">' + esc(pname) + '<div style="font-size:11px;color:var(--muted)">' + comps + '</div></td>' +
+          '<td class="num">' + money(rc.unitCost) + '</td><td class="num">' + money(mg.price) + '</td>' +
+          '<td class="num">' + money(mg.profit) + '</td><td class="num">' + money(mg.margin) + '%</td></tr>';
+      }).join('');
+      out.html = '<div class="card"><div class="card-b tight"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>المنتج والمكونات</th><th class="num">تكلفة الوحدة</th><th class="num">سعر البيع</th><th class="num">الربح</th><th class="num">الهامش</th></tr></thead><tbody>' +
+        (rb || '<tr><td colspan="5" class="empty">مفيش تركيبات — اعمل تركيبة من شاشة التصنيع</td></tr>') + '</tbody></table></div></div></div>';
+      out.print = docHead('تكلفة المنتجات (التركيبات)', 'كما في ' + C.fmtDate(today())) +
+        '<table><thead><tr><th>المنتج والمكونات</th><th>تكلفة الوحدة</th><th>سعر البيع</th><th>الربح</th><th>الهامش</th></tr></thead><tbody>' + rb + '</tbody></table>';
     }
     if (reportType === 'stock') {
       var items = db.items.slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'ar'); });
@@ -1423,13 +1463,13 @@
     var c2 = { id: C.uid('pt'), name: 'عميل — أونلاين', type: 'customer', phone: '01100000002', updatedAt: Date.now() };
     db.parties.push(s1, s2, c1, c2);
     var items = [
-      { code: 'OIL-001', name: 'زيت عود كمبودي', cat: 'oil', unit: 'كجم', salePrice: 0, minQty: 0.5 },
-      { code: 'OIL-002', name: 'زيت مسك أبيض', cat: 'oil', unit: 'كجم', salePrice: 0, minQty: 0.5 },
-      { code: 'BTL-050', name: 'زجاجة 50 مل', cat: 'bottle', unit: 'قطعة', salePrice: 0, minQty: 50 },
-      { code: 'BTL-100', name: 'زجاجة 100 مل', cat: 'bottle', unit: 'قطعة', salePrice: 0, minQty: 30 },
-      { code: 'ALC-001', name: 'كحول إيثيلي 96%', cat: 'alcohol', unit: 'لتر', salePrice: 0, minQty: 5 },
-      { code: 'FIN-001', name: 'برفان عود رويال 50 مل', cat: 'finished', unit: 'قطعة', salePrice: 850, minQty: 5 },
-      { code: 'FIN-002', name: 'برفان مسك أبيض 100 مل', cat: 'finished', unit: 'قطعة', salePrice: 650, minQty: 5 }
+      { code: 'OIL-001', name: 'زيت عود كمبودي', cat: 'oil', unit: 'kg', salePrice: 0, minQty: 0.5 },
+      { code: 'OIL-002', name: 'زيت مسك أبيض', cat: 'oil', unit: 'kg', salePrice: 0, minQty: 0.5 },
+      { code: 'BTL-050', name: 'زجاجة 50 مل', cat: 'bottle', unit: 'pc', salePrice: 0, minQty: 50 },
+      { code: 'BTL-100', name: 'زجاجة 100 مل', cat: 'bottle', unit: 'pc', salePrice: 0, minQty: 30 },
+      { code: 'ALC-001', name: 'كحول إيثيلي 96%', cat: 'alcohol', unit: 'l', salePrice: 0, minQty: 5 },
+      { code: 'FIN-001', name: 'برفان عود رويال 50 مل', cat: 'finished', unit: 'pc', salePrice: 850, minQty: 5 },
+      { code: 'FIN-002', name: 'برفان مسك أبيض 100 مل', cat: 'finished', unit: 'pc', salePrice: 650, minQty: 5 }
     ].map(function (i) { return Object.assign({ id: C.uid('it'), cost: 0, updatedAt: Date.now() }, i); });
     db.items.push.apply(db.items, items);
     var byCode = {};
@@ -1486,6 +1526,264 @@
     C.savePayment(db, { type: 'expense', date: C.addDays(today(), -6), amount: 1200, cashAccount: C.ACC.CASH, expenseAccount: '5204', note: 'إعلان على فيسبوك' });
     C.savePayment(db, { type: 'expense', date: C.addDays(today(), -3), amount: 800, cashAccount: C.ACC.CASH, expenseAccount: '5205', note: 'شحن أوردرات' });
     save(); toast('اتضافت بيانات تجريبية');
+  }
+
+  /* ============================================================
+     11) التصنيع: التركيبات وأوامر التصنيع
+     ============================================================ */
+  var mfgTab = 'recipes';
+  function renderManufacturing(main) {
+    var db = App.db;
+    var recs = db.recipes || [], prods = (db.productions || []).slice().sort(function (a, b) {
+      return (b.date + b.no).localeCompare(a.date + a.no);
+    });
+    var html = pageTitle('التصنيع', 'من الخامات للمنتج النهائي', '<button class="btn gold" id="mfgNew">' + (mfgTab === 'recipes' ? '+ تركيبة' : '+ أمر تصنيع') + '</button>');
+    html += '<div class="tabs">' +
+      '<button data-mtab="recipes"' + (mfgTab === 'recipes' ? ' class="active"' : '') + '>التركيبات</button>' +
+      '<button data-mtab="orders"' + (mfgTab === 'orders' ? ' class="active"' : '') + '>أوامر التصنيع</button></div>';
+    if (mfgTab === 'recipes') {
+      html += '<div class="card"><div class="card-b tight">' + (recs.length ?
+        '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>المنتج</th><th class="num">تكلفة الوحدة</th><th class="num">البيع</th><th class="num hide-sm">الهامش</th></tr></thead><tbody>' +
+        recs.map(function (r) {
+          var rc = C.recipeCost(db, r), mg = C.recipeMargin(db, r);
+          var p = C.itemById(db, r.productId) || {};
+          return '<tr data-recipe="' + r.id + '"><td class="wrap">' + esc(p.name || r.name) +
+            '<div style="font-size:11px;color:var(--muted)">' + rc.rows.length + ' مكون' + (C.num(r.wastePct) ? ' • هالك ' + C.num(r.wastePct) + '%' : '') + '</div></td>' +
+            '<td class="num">' + money(rc.unitCost) + '</td><td class="num">' + money(mg.price) + '</td>' +
+            '<td class="num hide-sm" style="color:' + (mg.margin >= 0 ? 'var(--green)' : 'var(--red)') + '">' + money(mg.margin) + '%</td></tr>';
+        }).join('') + '</tbody></table></div>' : '<div class="empty">مفيش تركيبات لسه — اضغط «+ تركيبة» وحدد مكونات المنتج</div>') + '</div></div>';
+    } else {
+      html += '<div class="card"><div class="card-b tight">' + (prods.length ?
+        '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>رقم</th><th>التاريخ</th><th>التركيبة</th><th class="num">الكمية</th><th class="num">تكلفة الوحدة</th><th class="num hide-sm">الإجمالي</th></tr></thead><tbody>' +
+        prods.map(function (pr) {
+          var r = C.recipeById(db, pr.recipeId) || {};
+          var p = C.itemById(db, r.productId) || {};
+          return '<tr data-prod="' + pr.id + '"><td>' + esc(pr.no) + '</td><td>' + C.fmtDate(pr.date) + '</td>' +
+            '<td class="wrap">' + esc(r.name || '—') + '</td><td class="num">' + C.qty(pr.qty) + ' ' + esc(C.unitLabel(p.unit)) + '</td>' +
+            '<td class="num">' + money(pr.unitCost) + '</td><td class="num hide-sm">' + money(pr.totalCost) + '</td></tr>';
+        }).join('') + '</tbody></table></div>' : '<div class="empty">مفيش أوامر تصنيع</div>') + '</div></div>';
+    }
+    main.innerHTML = html;
+    main.addEventListener('click', function (e) {
+      var t = e.target.closest('[data-mtab]');
+      if (t) { mfgTab = t.getAttribute('data-mtab'); render(); return; }
+      var r = e.target.closest('[data-recipe]');
+      if (r) { openRecipe(r.getAttribute('data-recipe')); return; }
+      var pr = e.target.closest('[data-prod]');
+      if (pr) viewProduction(pr.getAttribute('data-prod'));
+    });
+    $('#mfgNew').onclick = function () { mfgTab === 'recipes' ? openRecipe(null) : openProduction(null); };
+  }
+
+  function productOptions() {
+    var db = App.db;
+    var items = db.items.slice().sort(function (a, b) {
+      var fa = a.cat === 'finished' ? 0 : 1, fb = b.cat === 'finished' ? 0 : 1;
+      return fa - fb || a.name.localeCompare(b.name, 'ar');
+    });
+    return [['', '— اختر المنتج —']].concat(items.map(function (i) { return [i.id, i.name + ' (' + C.unitLabel(i.unit) + ')']; }));
+  }
+  function compOptions() {
+    var db = App.db;
+    var items = db.items.slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'ar'); });
+    return [['', '— مكوّن —']].concat(items.map(function (i) { return [i.id, i.name + ' (' + C.unitLabel(i.unit) + ')']; }));
+  }
+
+  function openRecipe(id) {
+    var db = App.db;
+    var r = id ? C.recipeById(db, id) : null;
+    var body = fld('المنتج النهائي', select('productId', productOptions(), r ? r.productId : '')) +
+      fld('اسم التركيبة', input('name', r ? r.name : '', { ph: 'مثال: عود رويال 50 مل' })) +
+      '<div class="grid2">' +
+      fld('الناتج من التركيبة', input('outputQty', r ? r.outputQty : 1, { num: true }), 'عدد الوحدات') +
+      fld('الهالك %', input('wastePct', r ? r.wastePct : 0, { num: true }), 'زيادة على المكونات') +
+      '</div>' +
+      '<div class="field"><label>المكونات</label><div class="lines" id="rLines"></div>' +
+      '<button class="btn sm" id="addComp" style="margin-top:8px">+ مكوّن</button></div>' +
+      '<div class="totbox"><div class="row"><span>تكلفة الدفعة</span><span id="rTot">0.00</span></div>' +
+      '<div class="row total"><span>تكلفة الوحدة</span><span id="rUnit">0.00</span></div></div>' +
+      '<div class="err" id="rErr"></div>';
+    openModal(r ? 'تعديل تركيبة' : 'تركيبة جديدة', body, {
+      onSave: function (root) {
+        var f = readForm(root);
+        if (!f.productId) { $('#rErr', root).textContent = 'اختر المنتج النهائي'; return false; }
+        var items = $$('.rrow', root).map(function (row) {
+          var it = C.itemById(db, $('.rItem', row).value);
+          var uEl = $('.rUnit', row);
+          var u = uEl ? uEl.value : (it ? it.unit : 'pc');
+          return { itemId: it ? it.id : '', qty: C.toItemQty(it || {}, C.num($('.rQty', row).value), u) };
+        }).filter(function (l) { return l.itemId && l.qty; });
+        if (!items.length) { $('#rErr', root).textContent = 'ضيف مكون واحد على الأقل'; return false; }
+        var obj = r || { id: C.uid('rec'), updatedAt: 1 };
+        obj.productId = f.productId;
+        obj.name = f.name || (C.itemById(db, f.productId) || {}).name || 'تركيبة';
+        obj.outputQty = C.num(f.outputQty) || 1;
+        obj.wastePct = C.num(f.wastePct);
+        obj.items = items;
+        obj.updatedAt = Date.now();
+        if (!r) db.recipes.push(obj);
+        save(); toast('اتحفظت التركيبة');
+      },
+      after: function (root) {
+        var box = $('#rLines', root);
+        function recalc() {
+          var tot = 0;
+          $$('.rrow', box).forEach(function (row) {
+            var it = C.itemById(db, $('.rItem', row).value);
+            var uEl = $('.rUnit', row);
+            var u = uEl ? uEl.value : (it ? it.unit : 'pc');
+            var q = C.toItemQty(it || {}, C.num($('.rQty', row).value), u);
+            var line = q * (it ? C.num(it.cost) : 0);
+            tot += line;
+            var cell = $('.rLine', row); if (cell) cell.textContent = money(line);
+          });
+          var out = C.num($('[name=outputQty]', root).value) || 1;
+          $('#rTot', root).textContent = money(tot);
+          $('#rUnit', root).textContent = money(tot / out) + ' ' + cur();
+        }
+        function add(line) {
+          var it0 = line ? C.itemById(db, line.itemId) : null;
+          var row = document.createElement('div');
+          row.className = 'line-row rrow';
+          row.style.gridTemplateColumns = '1fr 58px 54px 62px 26px';
+          row.innerHTML = select('rItem', compOptions(), line ? line.itemId : '') +
+            '<input class="rQty num-in" inputmode="decimal" value="' + (line ? C.qty(line.qty) : '1') + '">' +
+            select('rUnit', (it0 ? C.unitsOf(it0) : ['pc']).map(function (k) { return [k, C.UNITS[k].label]; }), it0 ? C.unitCode(it0.unit) : 'pc') +
+            '<span class="rLine" style="font-size:11.5px;text-align:left;direction:ltr">0.00</span>' +
+            '<button class="del" type="button">×</button>';
+          box.appendChild(row);
+          $('.rItem', row).addEventListener('change', function () {
+            var it = C.itemById(db, this.value);
+            if (it) {
+              var us = $('.rUnit', row);
+              us.innerHTML = C.unitsOf(it).map(function (k) { return '<option value="' + k + '">' + C.UNITS[k].label + '</option>'; }).join('');
+              us.value = C.unitCode(it.unit);
+            }
+            recalc();
+          });
+          row.addEventListener('input', recalc);
+          row.addEventListener('change', recalc);
+          $('.del', row).onclick = function () { row.remove(); recalc(); };
+          recalc();
+        }
+        $('#addComp', root).onclick = function () { add(null); };
+        $('[name=outputQty]', root).addEventListener('input', recalc);
+        if (r && r.items && r.items.length) r.items.forEach(add); else add(null);
+        if (r) {
+          var b = document.createElement('button');
+          b.className = 'btn danger block'; b.textContent = 'حذف التركيبة'; b.style.marginTop = '8px';
+          b.onclick = function () {
+            confirmBox('حذف التركيبة؟', function () {
+              db.recipes = db.recipes.filter(function (x) { return x.id !== r.id; });
+              save(); toast('اتحذفت');
+            });
+          };
+          root.querySelector('.sheet-b').appendChild(b);
+        }
+      }
+    });
+  }
+
+  function openProduction(id) {
+    var db = App.db;
+    var pr = id ? (db.productions || []).find(function (x) { return x.id === id; }) : null;
+    var recs = db.recipes || [];
+    if (!recs.length) { toast('اعمل تركيبة الأول', true); return; }
+    var recOpts = recs.map(function (r) {
+      return [r.id, r.name + ' — ' + money(C.recipeCost(db, r).unitCost) + ' للوحدة'];
+    });
+    var body = fld('التركيبة', select('recipeId', recOpts, pr ? pr.recipeId : '')) +
+      '<div class="grid2">' +
+      fld('الكمية المطلوبة', input('qty', pr ? pr.qty : 1, { num: true }), 'عدد الوحدات النهائية') +
+      fld('التاريخ', dateInput('date', pr ? pr.date : today())) +
+      '</div>' +
+      fld('الهالك % (اختياري)', input('wastePct', pr ? pr.wastePct : '', { num: true }), 'لو سايبه فاضي بياخد نسبة التركيبة') +
+      '<div id="prodPreview"></div>' +
+      fld('ملاحظات', input('note', pr ? pr.note : '')) +
+      '<div class="err" id="prErr"></div>';
+    openModal(pr ? 'أمر تصنيع ' + pr.no : 'أمر تصنيع جديد', body, {
+      onSave: function (root) {
+        var f = readForm(root);
+        var obj = pr ? Object.assign({}, pr) : { id: C.uid('prd') };
+        obj.recipeId = f.recipeId; obj.qty = C.num(f.qty); obj.date = f.date;
+        obj.wastePct = f.wastePct === '' ? '' : C.num(f.wastePct);
+        obj.note = f.note;
+        var res = C.saveProduction(db, obj);
+        if (res.error) { $('#prErr', root).textContent = res.error; return false; }
+        save();
+        toast('اتعمل أمر التصنيع ' + res.production.no + ' — تكلفة الوحدة ' + money(res.production.unitCost));
+      },
+      after: function (root) {
+        function preview() {
+          var rid = $('[name=recipeId]', root).value;
+          var rec = C.recipeById(db, rid);
+          var qty = C.num($('[name=qty]', root).value);
+          var wp = $('[name=wastePct]', root).value;
+          var box = $('#prodPreview', root);
+          if (!rec || !qty) { box.innerHTML = ''; return; }
+          var chk = C.productionCheck(db, rec, qty, wp === '' ? rec.wastePct : C.num(wp));
+          var rows = chk.needs.map(function (n) {
+            var it = C.itemById(db, n.itemId) || {};
+            var bad = n.short > 0;
+            return '<tr' + (bad ? ' style="background:#fdeceb"' : '') + '><td class="wrap">' + esc(n.name) + '</td>' +
+              '<td class="num">' + esc(C.qtyLabel(it, n.need)) + '</td>' +
+              '<td class="num">' + esc(C.qtyLabel(it, n.have)) + '</td>' +
+              '<td class="num">' + money(n.line) + '</td>' +
+              '<td class="num" style="color:' + (bad ? 'var(--red)' : 'var(--green)') + '">' + (bad ? 'ناقص ' + C.qty(n.short) : 'متاح') + '</td></tr>';
+          }).join('');
+          box.innerHTML = '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>المكوّن</th><th class="num">المطلوب</th><th class="num">المتاح</th><th class="num">التكلفة</th><th class="num">الحالة</th></tr></thead><tbody>' + rows + '</tbody>' +
+            '<tfoot><tr><td colspan="3">إجمالي التكلفة</td><td class="num">' + money(chk.totalCost) + '</td><td class="num">' + money(chk.unitCost) + '</td></tr></tfoot></table></div>' +
+            (chk.ok ? '<div class="hint" style="color:var(--green)">المخزون كافي ✓ — تكلفة الوحدة ' + money(chk.unitCost) + ' ' + cur() + '</div>'
+                    : '<div class="hint" style="color:var(--red)">فيه مكونات ناقصة — لازم توفّرها الأول</div>');
+        }
+        root.addEventListener('input', preview);
+        root.addEventListener('change', preview);
+        preview();
+      }
+    });
+  }
+
+  function viewProduction(id) {
+    var db = App.db;
+    var pr = (db.productions || []).find(function (x) { return x.id === id; });
+    if (!pr) return;
+    var rec = C.recipeById(db, pr.recipeId) || {};
+    var p = C.itemById(db, rec.productId) || {};
+    var chk = C.productionCheck(db, rec, pr.qty, pr.wastePct);
+    var rows = chk.needs.map(function (n) {
+      var it = C.itemById(db, n.itemId) || {};
+      return '<tr><td class="wrap">' + esc(n.name) + '</td><td class="num">' + esc(C.qtyLabel(it, n.need)) + '</td><td class="num">' + money(n.line) + '</td></tr>';
+    }).join('');
+    var body = '<div style="margin-bottom:8px"><b>' + esc(rec.name || '') + '</b> • ' + C.fmtDate(pr.date) +
+      '<div style="font-size:13px;color:var(--muted)">المنتج: ' + esc(p.name || '') + ' — ' + C.qty(pr.qty) + ' ' + esc(C.unitLabel(p.unit)) + '</div></div>' +
+      '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>المكوّن</th><th class="num">المستهلك</th><th class="num">التكلفة</th></tr></thead><tbody>' + rows + '</tbody>' +
+      '<tfoot><tr><td>الإجمالي</td><td class="num">' + money(pr.totalCost) + '</td><td class="num">' + money(pr.unitCost) + ' / وحدة</td></tr></tfoot></table></div>' +
+      '<div class="btn-row" style="margin-top:12px"><button class="btn primary" data-print>طباعة أمر التصنيع</button>' +
+      '<button class="btn danger" data-del>حذف الأمر</button></div>';
+    openModal('أمر تصنيع ' + pr.no, body, {
+      actions: false,
+      after: function (root) {
+        root.addEventListener('click', function (e) {
+          if (e.target.hasAttribute('data-print')) {
+            printHTML(docHead('أمر تصنيع ' + pr.no, 'التاريخ: ' + C.fmtDate(pr.date)) +
+              '<div style="margin-bottom:6px">المنتج: <b>' + esc(p.name || '') + '</b> — الكمية: <b>' + C.qty(pr.qty) + ' ' + esc(C.unitLabel(p.unit)) + '</b></div>' +
+              '<table><thead><tr><th>المكوّن</th><th>المستهلك</th><th>تكلفة الوحدة</th><th>الإجمالي</th></tr></thead><tbody>' +
+              chk.needs.map(function (n) {
+                var it = C.itemById(db, n.itemId) || {};
+                return '<tr><td>' + esc(n.name) + '</td><td class="num">' + C.qty(n.need) + ' ' + C.unitLabel(it.unit) + '</td><td class="num">' + money(n.cost) + '</td><td class="num">' + money(n.line) + '</td></tr>';
+              }).join('') +
+              '</tbody><tfoot><tr><th colspan="3">إجمالي تكلفة الدفعة</th><th class="num">' + money(pr.totalCost) + '</th></tr>' +
+              '<tr><th colspan="3">تكلفة الوحدة</th><th class="num">' + money(pr.unitCost) + '</th></tr></tfoot></table>' +
+              '<div class="sign"><span>أمين المخزن: ................</span><span>المسؤول: ................</span></div>');
+          }
+          if (e.target.hasAttribute('data-del')) {
+            confirmBox('حذف أمر التصنيع ' + esc(pr.no) + '؟ هيرجع المكونات للمخزون ويشيل قيده.', function () {
+              C.deleteProduction(db, pr.id); save(); toast('اتحذف الأمر');
+            });
+          }
+        });
+      }
+    });
   }
 
   /* ============================================================

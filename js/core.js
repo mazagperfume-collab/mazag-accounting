@@ -125,7 +125,8 @@
     var db = {
       version: 1,
       accounts: [], entries: [], invoices: [], items: [], moves: [],
-      parties: [], payments: [], cash: [], settings: {}, counters: {}
+      parties: [], payments: [], cash: [], recipes: [], productions: [],
+      settings: {}, counters: {}
     };
     CHART.forEach(function (c) {
       db.accounts.push({
@@ -611,6 +612,189 @@
     };
   }
 
+
+  /* ---------- وحدات القياس ---------- */
+  var UNITS = {
+    g:  { label: 'جرام',  family: 'mass',  factor: 1 },
+    kg: { label: 'كيلو',  family: 'mass',  factor: 1000 },
+    ml: { label: 'مل',    family: 'vol',   factor: 1 },
+    l:  { label: 'لتر',   family: 'vol',   factor: 1000 },
+    pc: { label: 'قطعة',  family: 'count', factor: 1 },
+    dz: { label: 'دستة',  family: 'count', factor: 12 }
+  };
+  var UNIT_ALIAS = {
+    'جرام': 'g', 'جم': 'g', 'غرام': 'g', 'g': 'g', 'gram': 'g',
+    'كيلو': 'kg', 'كجم': 'kg', 'كيلوجرام': 'kg', 'kg': 'kg',
+    'مل': 'ml', 'ملي': 'ml', 'مللي': 'ml', 'ml': 'ml',
+    'لتر': 'l', 'ل': 'l', 'l': 'l', 'liter': 'l',
+    'قطعة': 'pc', 'قطعه': 'pc', 'حبة': 'pc', 'pc': 'pc', 'pcs': 'pc',
+    'دستة': 'dz', 'dz': 'dz'
+  };
+  function unitCode(u) {
+    if (!u) return 'pc';
+    var k = String(u).trim();
+    return UNIT_ALIAS[k] || UNIT_ALIAS[k.toLowerCase()] || 'pc';
+  }
+  function unitLabel(u) { var c = unitCode(u); return (UNITS[c] || UNITS.pc).label; }
+  function unitFamily(u) { var c = unitCode(u); return (UNITS[c] || UNITS.pc).family; }
+  function unitFactor(u) { var c = unitCode(u); return (UNITS[c] || UNITS.pc).factor; }
+  /* الوحدات المتاحة لنفس العائلة */
+  function unitsOf(item) {
+    var fam = unitFamily(item && item.unit);
+    return Object.keys(UNITS).filter(function (k) { return UNITS[k].family === fam; });
+  }
+  /* تحويل كمية من وحدة إلى الوحدة الأساسية للصنف */
+  function toItemQty(item, qty, fromUnit) {
+    var base = unitCode(item && item.unit);
+    var f = unitFactor(fromUnit) / unitFactor(base);
+    return Math.round(num(qty) * f * 1000) / 1000;
+  }
+  /* تحويل سعر من وحدة إلى سعر الوحدة الأساسية */
+  function toItemPrice(item, price, fromUnit) {
+    var base = unitCode(item && item.unit);
+    var f = unitFactor(fromUnit) / unitFactor(base);
+    return r2(num(price) / (f || 1));
+  }
+  /* عرض كمية بوحدتين (الأساسية + الكبيرة) */
+  function qtyLabel(item, q) {
+    var u = unitCode(item && item.unit);
+    var fam = unitsOf(item);
+    var txt = qty(q) + ' ' + unitLabel(u);
+    var other = fam.filter(function (k) { return k !== u; }).sort(function (a, b) { return unitFactor(b) - unitFactor(a); })[0];
+    if (other) {
+      var v = num(q) * unitFactor(u) / unitFactor(other);
+      if (Math.abs(v) >= 0.001) txt += ' (= ' + (Math.round(v * 1000) / 1000).toLocaleString('en-US') + ' ' + unitLabel(other) + ')';
+    }
+    return txt;
+  }
+
+  /* ---------- التركيبات (BOM) ---------- */
+  function recipeById(db, id) { return (db.recipes || []).find(function (r) { return r.id === id; }) || null; }
+  function recipeCost(db, recipe) {
+    var rows = [], total = 0;
+    (recipe.items || []).forEach(function (l) {
+      var it = itemById(db, l.itemId) || { name: l.name || '', unit: 'pc', cost: 0 };
+      var q = num(l.qty);
+      var c = num(it.cost);
+      var line = r2(q * c);
+      total += line;
+      rows.push({ itemId: l.itemId, name: it.name || l.name, qty: q, unit: it.unit, cost: c, line: line });
+    });
+    var outQty = num(recipe.outputQty) || 1;
+    return { rows: rows, total: r2(total), outQty: outQty, unitCost: r2(total / outQty) };
+  }
+  /* المطلوب من كل مكون لعدد وحدات معين */
+  function productionNeeds(db, recipe, outQty, wastePct) {
+    var rc = recipeCost(db, recipe);
+    var factor = num(outQty) / (rc.outQty || 1);
+    var w = 1 + num(wastePct) / 100;
+    return rc.rows.map(function (r) {
+      var it = itemById(db, r.itemId) || {};
+      var need = Math.round(r.qty * factor * w * 1000) / 1000;
+      return {
+        itemId: r.itemId, name: r.name, unit: it.unit, need: need,
+        have: stockOf(db, r.itemId), cost: r.cost, line: r2(need * r.cost),
+        short: Math.max(0, Math.round((need - stockOf(db, r.itemId)) * 1000) / 1000)
+      };
+    });
+  }
+  function productionCheck(db, recipe, outQty, wastePct) {
+    var needs = productionNeeds(db, recipe, outQty, wastePct);
+    var shorts = needs.filter(function (n) { return n.short > 0; });
+    var totalCost = r2(needs.reduce(function (s, n) { return s + n.line; }, 0));
+    return {
+      ok: shorts.length === 0, needs: needs, shortages: shorts,
+      totalCost: totalCost,
+      unitCost: r2(totalCost / (num(outQty) || 1))
+    };
+  }
+
+  function saveProduction(db, prod) {
+    var recipe = recipeById(db, prod.recipeId);
+    if (!recipe) return { error: 'اختر تركيبة' };
+    var outQty = num(prod.qty);
+    if (outQty <= 0) return { error: 'اكتب الكمية المطلوبة' };
+    var waste = prod.wastePct !== undefined && prod.wastePct !== '' ? num(prod.wastePct) : num(recipe.wastePct);
+    var chk = productionCheck(db, recipe, outQty, waste);
+    if (!chk.ok) {
+      var msg = chk.shortages.map(function (s) {
+        var it = itemById(db, s.itemId) || {};
+        return s.name + ': ناقص ' + qty(s.short) + ' ' + unitLabel(it.unit) + ' (المطلوب ' + qty(s.need) + '، المتاح ' + qty(s.have) + ')';
+      }).join(' — ');
+      return { error: 'المخزون مش كافي: ' + msg, shortages: chk.shortages };
+    }
+    var product = itemById(db, recipe.productId);
+    if (!product) return { error: 'المنتج النهائي مش موجود في المخزون' };
+
+    prod.id = prod.id || uid('prd');
+    prod.no = prod.no || nextNo(db, 'production', 'PRD');
+    prod.date = prod.date || todayISO();
+    prod.updatedAt = Date.now();
+    prod.wastePct = waste;
+    prod.totalCost = chk.totalCost;
+    prod.unitCost = chk.unitCost;
+
+    // إزالة أي أثر قديم لنفس الأمر
+    removeEntriesBySource(db, 'production', prod.id);
+    db.moves = db.moves.filter(function (m) { return m.source !== prod.id; });
+
+    var lines = [];
+    var credits = {};
+    chk.needs.forEach(function (n) {
+      var it = itemById(db, n.itemId) || {};
+      addMove(db, {
+        date: prod.date, itemId: n.itemId, qty: -n.need, cost: n.cost,
+        type: 'production_out', ref: prod.no, source: prod.id, note: 'تصنيع ' + recipe.name
+      });
+      var acc = STOCK_ACC[it.cat || 'other'] || STOCK_ACC.other;
+      credits[acc] = r2((credits[acc] || 0) + n.line);
+    });
+
+    var before = stockOf(db, product.id);
+    var newCost = r2((Math.max(before, 0) * num(product.cost) + outQty * chk.unitCost) / (Math.max(before, 0) + outQty));
+    addMove(db, {
+      date: prod.date, itemId: product.id, qty: outQty, cost: chk.unitCost,
+      type: 'production_in', ref: prod.no, source: prod.id, note: 'إنتاج ' + recipe.name
+    });
+    product.cost = newCost;
+
+    var prodAcc = STOCK_ACC[product.cat || 'finished'] || STOCK_ACC.finished;
+    lines.push({ account: prodAcc, debit: chk.totalCost, credit: 0 });
+    Object.keys(credits).forEach(function (acc) {
+      lines.push({ account: acc, debit: 0, credit: credits[acc] });
+    });
+    var e = {
+      date: prod.date,
+      desc: 'أمر تصنيع ' + prod.no + ' — ' + recipe.name + ' (' + qty(outQty) + ' ' + unitLabel(product.unit) + ')',
+      ref: prod.no, lines: lines, source: { type: 'production', id: prod.id }, auto: true
+    };
+    var err = validateEntry(e);
+    if (err) return { error: err };
+    addEntry(db, e);
+
+    var idx = (db.productions || []).findIndex(function (x) { return x.id === prod.id; });
+    db.productions = db.productions || [];
+    if (idx >= 0) db.productions[idx] = prod; else db.productions.push(prod);
+    return { production: prod, check: chk };
+  }
+
+  function deleteProduction(db, id) {
+    removeEntriesBySource(db, 'production', id);
+    db.moves = db.moves.filter(function (m) { return m.source !== id; });
+    db.productions = (db.productions || []).filter(function (p) { return p.id !== id; });
+  }
+
+  function recipeMargin(db, recipe) {
+    var rc = recipeCost(db, recipe);
+    var p = itemById(db, recipe.productId) || {};
+    var price = num(p.salePrice);
+    var profit = r2(price - rc.unitCost);
+    return {
+      unitCost: rc.unitCost, price: price, profit: profit,
+      margin: price ? r2(profit / price * 100) : 0
+    };
+  }
+
   var Core = {
     uid: uid, num: num, r2: r2, money: money, qty: qty,
     todayISO: todayISO, isoOf: isoOf, fmtDate: fmtDate, parseDate: parseDate,
@@ -625,7 +809,12 @@
     stockOf: stockOf, stockValue: stockValue, itemById: itemById, addMove: addMove,
     invoiceTotals: invoiceTotals, saveInvoice: saveInvoice, deleteInvoice: deleteInvoice,
     savePayment: savePayment, deletePayment: deletePayment, vatReport: vatReport,
-    toCSV: toCSV, parseCSV: parseCSV, dashboard: dashboard, inPeriod: inPeriod, byDateThenNo: byDateThenNo
+    toCSV: toCSV, parseCSV: parseCSV, dashboard: dashboard, inPeriod: inPeriod, byDateThenNo: byDateThenNo,
+    UNITS: UNITS, unitCode: unitCode, unitLabel: unitLabel, unitFamily: unitFamily, unitFactor: unitFactor,
+    unitsOf: unitsOf, toItemQty: toItemQty, toItemPrice: toItemPrice, qtyLabel: qtyLabel,
+    recipeById: recipeById, recipeCost: recipeCost, productionNeeds: productionNeeds,
+    productionCheck: productionCheck, saveProduction: saveProduction, deleteProduction: deleteProduction,
+    recipeMargin: recipeMargin
   };
 
   root.Core = Core;
