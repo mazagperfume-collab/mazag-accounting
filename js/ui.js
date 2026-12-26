@@ -64,6 +64,7 @@
     box.appendChild(d);
     setTimeout(function () { d.remove(); }, 2600);
   }
+  App.toast = toast;
   function today() { return C.todayISO(); }
   function period() {
     if (!App.period) {
