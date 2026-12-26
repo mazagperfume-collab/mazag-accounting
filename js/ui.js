@@ -544,13 +544,13 @@
       '<button class="btn gold" id="newItem">+ صنف</button>');
     html += Excel.bar('items');
     html += '<div class="card"><div class="card-b tight">' + (list.length ?
-      '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الكود</th><th>الصنف</th><th>النوع</th><th class="num">المخزون</th><th class="num">التكلفة</th><th class="num hide-sm">القيمة</th></tr></thead><tbody>' +
+      '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الكود</th><th>الصنف</th><th class="hide-sm">النوع</th><th class="num">المخزون</th><th class="num">التكلفة</th><th class="num hide-sm">القيمة</th></tr></thead><tbody>' +
       list.map(function (i) {
         var q = C.stockOf(db, i.id);
         return '<tr data-item="' + i.id + '"><td>' + esc(i.code || '') + '</td><td>' + esc(i.name) +
           (C.num(i.minQty) > 0 && q <= C.num(i.minQty) ? ' <span class="pill ret">تحت الحد</span>' : '') +
-          '</td><td>' + esc((C.ITEM_CATS.find(function (c) { return c[0] === i.cat; }) || ['', 'أخرى'])[1]) + '</td>' +
-          '<td class="num">' + esc(C.qtyLabel(i, q)) + '</td><td class="num">' + money(i.cost) + ' / ' + esc(C.unitLabel(i.unit)) + '</td>' +
+          '</td><td class="hide-sm">' + esc((C.ITEM_CATS.find(function (c) { return c[0] === i.cat; }) || ['', 'أخرى'])[1]) + '</td>' +
+          '<td class="num">' + C.qty(q) + ' ' + esc(C.unitLabel(i.unit)) + '</td><td class="num">' + money(i.cost) + '</td>' +
           '<td class="num hide-sm">' + money(q * C.num(i.cost)) + '</td></tr>';
       }).join('') + '</tbody></table></div>' : '<div class="empty">مفيش أصناف — ضيف الزيوت والزجاجات والكحول والمنتج النهائي</div>') +
       '</div></div>';
