@@ -1,0 +1,578 @@
+/* ============================================================
+   مزاج — محاسبة | إكسيل: تصدير، نموذج، استيراد
+   ============================================================ */
+(function () {
+  'use strict';
+  var C = window.Core;
+
+  function X() { return window.XLSX; }
+  function ready() { return !!window.XLSX; }
+  function db() { return window.App.db; }
+  function save() { window.App.save(); }
+
+  /* ---------- أدوات ---------- */
+  function sheet(aoa, widths) {
+    var ws = X().utils.aoa_to_sheet(aoa);
+    if (widths) ws['!cols'] = widths.map(function (w) { return { wch: w }; });
+    return ws;
+  }
+  function writeBook(name, sheets) {
+    var wb = X().utils.book_new();
+    sheets.forEach(function (s) {
+      X().utils.book_append_sheet(wb, sheet(s.aoa, s.widths), String(s.name).slice(0, 31));
+    });
+    X().writeFile(wb, name + '-' + C.todayISO() + '.xlsx', { bookType: 'xlsx' });
+  }
+  function readFile(cb) {
+    var inp = document.createElement('input');
+    inp.type = 'file';
+    inp.accept = '.xlsx,.xls,.csv';
+    inp.onchange = function () {
+      var f = inp.files[0];
+      if (!f) return;
+      var r = new FileReader();
+      r.onload = function () {
+        try {
+          var wb = X().read(new Uint8Array(r.result), { type: 'array' });
+          cb(wb, f.name);
+        } catch (e) { window.App.toast('الملف مش مقروء: ' + e.message, true); }
+      };
+      r.readAsArrayBuffer(f);
+    };
+    inp.click();
+  }
+  function rowsOf(wb, nameOrIndex) {
+    var ws = typeof nameOrIndex === 'number' ? wb.Sheets[wb.SheetNames[nameOrIndex]] : (wb.Sheets[nameOrIndex] || wb.Sheets[wb.SheetNames[0]]);
+    if (!ws) return [];
+    var aoa = X().utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' });
+    return aoa.filter(function (r) { return r.some(function (c) { return String(c).trim() !== ''; }); });
+  }
+  function mapHeader(row) {
+    var m = {};
+    row.forEach(function (h, i) { m[String(h).trim()] = i; });
+    return m;
+  }
+  function cell(row, m, keys) {
+    for (var i = 0; i < keys.length; i++) {
+      if (m[keys[i]] !== undefined) {
+        var v = row[m[keys[i]]];
+        return v === undefined || v === null ? '' : String(v).trim();
+      }
+    }
+    return '';
+  }
+  function numv(row, m, keys) { return C.num(cell(row, m, keys)); }
+  function datev(row, m, keys) {
+    var v = cell(row, m, keys);
+    if (!v) return C.todayISO();
+    if (/^\d+(\.\d+)?$/.test(v) && +v > 20000) { // تاريخ إكسيل الرقمي
+      var d = new Date(Math.round((+v - 25569) * 86400 * 1000));
+      return C.isoOf(d);
+    }
+    return C.parseDate(v) || C.todayISO();
+  }
+
+  /* ---------- تحويلات القيم ---------- */
+  var CAT_AR = { oil: 'زيوت', bottle: 'زجاجات', alcohol: 'كحول', finished: 'منتج نهائي', other: 'أخرى' };
+  var CAT_EN = { 'زيوت': 'oil', 'زيت': 'oil', 'oil': 'oil', 'زجاجات': 'bottle', 'زجاجة': 'bottle', 'bottle': 'bottle', 'كحول': 'alcohol', 'alcohol': 'alcohol', 'منتج نهائي': 'finished', 'منتج': 'finished', 'finished': 'finished', 'أخرى': 'other', 'اخرى': 'other', 'other': 'other' };
+  var TYPE_AR = { asset: 'أصول', liability: 'التزامات', equity: 'حقوق ملكية', revenue: 'إيرادات', expense: 'مصروفات' };
+  var TYPE_EN = { 'أصول': 'asset', 'asset': 'asset', 'التزامات': 'liability', 'liability': 'liability', 'حقوق ملكية': 'equity', 'equity': 'equity', 'إيرادات': 'revenue', 'revenue': 'revenue', 'مصروفات': 'expense', 'expense': 'expense' };
+  var INV_AR = { sale: 'فاتورة بيع', purchase: 'فاتورة شراء', sale_return: 'مرتجع بيع', purchase_return: 'مرتجع شراء' };
+  var INV_EN = { 'فاتورة بيع': 'sale', 'بيع': 'sale', 'sale': 'sale', 'فاتورة شراء': 'purchase', 'شراء': 'purchase', 'purchase': 'purchase', 'مرتجع بيع': 'sale_return', 'sale_return': 'sale_return', 'مرتجع شراء': 'purchase_return', 'purchase_return': 'purchase_return' };
+  var PAY_AR = { receipt: 'تحصيل', payment: 'دفعة', expense: 'مصروف', transfer: 'تحويل', capital: 'رأس مال', draw: 'مسحوبات' };
+  var PAY_EN = { 'تحصيل': 'receipt', 'receipt': 'receipt', 'دفعة': 'payment', 'دفع': 'payment', 'payment': 'payment', 'مصروف': 'expense', 'expense': 'expense', 'تحويل': 'transfer', 'transfer': 'transfer', 'رأس مال': 'capital', 'capital': 'capital', 'مسحوبات': 'draw', 'draw': 'draw' };
+  var PTYPE_AR = { customer: 'عميل', supplier: 'مورد' };
+  var PTYPE_EN = { 'عميل': 'customer', 'customer': 'customer', 'مورد': 'supplier', 'supplier': 'supplier' };
+
+  function unitOf(v, fallback) { var u = C.unitCode(v); return u || fallback || 'pc'; }
+
+  /* ---------- مواصفات الشاشات ---------- */
+  var SPECS = {};
+
+  /* 1) الأصناف */
+  SPECS.items = {
+    title: 'الأصناف',
+    exportSheets: function () {
+      var aoa = [['الكود', 'الاسم', 'النوع', 'الوحدة', 'التكلفة', 'سعر البيع', 'الحد الأدنى', 'المخزون', 'القيمة']];
+      db().items.forEach(function (i) {
+        var q = C.stockOf(db(), i.id);
+        aoa.push([i.code || '', i.name, CAT_AR[i.cat] || 'أخرى', C.unitLabel(i.unit), C.num(i.cost), C.num(i.salePrice), C.num(i.minQty), q, C.r2(q * C.num(i.cost))]);
+      });
+      return [{ name: 'الأصناف', aoa: aoa, widths: [12, 32, 12, 10, 12, 12, 12, 12, 14] }];
+    },
+    template: function () {
+      return [{ name: 'الأصناف', aoa: [
+        ['الكود', 'الاسم', 'النوع', 'الوحدة', 'التكلفة', 'سعر البيع', 'الحد الأدنى'],
+        ['OIL-100', 'زيت عود هندي', 'زيوت', 'جرام', 0.35, 0, 100],
+        ['BTL-050', 'زجاجة 50 مل', 'زجاجات', 'قطعة', 12, 0, 50],
+        ['FIN-100', 'برفان عود رويال 50 مل', 'منتج نهائي', 'قطعة', 0, 850, 5]
+      ], widths: [12, 32, 12, 10, 12, 12, 12] }];
+    },
+    importable: true,
+    importFn: function (wb) {
+      var rows = rowsOf(wb, 0), h = mapHeader(rows[0]), n = { added: 0, updated: 0, errors: [] };
+      rows.slice(1).forEach(function (r, idx) {
+        var name = cell(r, h, ['الاسم', 'اسم الصنف', 'name']);
+        if (!name) return;
+        var code = cell(r, h, ['الكود', 'كود', 'code']);
+        var it = db().items.filter(function (x) { return (code && x.code === code) || (!code && x.name === name); })[0];
+        var isNew = !it;
+        if (!it) it = { id: C.uid('it'), cost: 0, updatedAt: 1 };
+        it.name = name;
+        if (code) it.code = code;
+        it.cat = CAT_EN[cell(r, h, ['النوع', 'التصنيف'])] || it.cat || 'other';
+        it.unit = unitOf(cell(r, h, ['الوحدة']), it.unit || 'pc');
+        var cost = numv(r, h, ['التكلفة', 'تكلفة الوحدة']);
+        if (cost) it.cost = cost;
+        it.salePrice = numv(r, h, ['سعر البيع', 'السعر']);
+        it.minQty = numv(r, h, ['الحد الأدنى', 'حد الطلب']);
+        it.updatedAt = Date.now();
+        if (isNew) { db().items.push(it); n.added++; } else n.updated++;
+      });
+      return n;
+    }
+  };
+
+  /* 2) العملاء والموردون */
+  SPECS.parties = {
+    title: 'العملاء والموردون',
+    exportSheets: function () {
+      var aoa = [['الاسم', 'النوع', 'التليفون', 'العنوان', 'الرصيد', 'ملاحظات']];
+      db().parties.forEach(function (p) {
+        aoa.push([p.name, PTYPE_AR[p.type] || p.type, p.phone || '', p.address || '', C.partyBalance(db(), p.id), p.notes || '']);
+      });
+      return [{ name: 'العملاء والموردون', aoa: aoa, widths: [28, 10, 16, 30, 14, 26] }];
+    },
+    template: function () {
+      return [{ name: 'العملاء والموردون', aoa: [
+        ['الاسم', 'النوع', 'التليفون', 'العنوان', 'ملاحظات'],
+        ['محل عطور النور', 'عميل', '01000000000', 'الجيزة', ''],
+        ['مورد زيوت جولدن مان', 'مورد', '01111111111', 'القاهرة', '']
+      ], widths: [28, 10, 16, 30, 26] }];
+    },
+    importable: true,
+    importFn: function (wb) {
+      var rows = rowsOf(wb, 0), h = mapHeader(rows[0]), n = { added: 0, updated: 0, errors: [] };
+      rows.slice(1).forEach(function (r) {
+        var name = cell(r, h, ['الاسم', 'اسم العميل', 'الاسم / الشركة']);
+        if (!name) return;
+        var p = db().parties.filter(function (x) { return x.name === name; })[0];
+        var isNew = !p;
+        if (!p) p = { id: C.uid('pt'), updatedAt: 1 };
+        p.name = name;
+        p.type = PTYPE_EN[cell(r, h, ['النوع'])] || p.type || 'customer';
+        p.phone = cell(r, h, ['التليفون', 'الهاتف', 'الموبايل']) || p.phone || '';
+        p.address = cell(r, h, ['العنوان']) || p.address || '';
+        p.notes = cell(r, h, ['ملاحظات']) || p.notes || '';
+        p.updatedAt = Date.now();
+        if (isNew) { db().parties.push(p); n.added++; } else n.updated++;
+      });
+      return n;
+    }
+  };
+
+  /* 3) دليل الحسابات */
+  SPECS.accounts = {
+    title: 'دليل الحسابات',
+    exportSheets: function () {
+      var aoa = [['الكود', 'الاسم', 'النوع', 'الحساب الأب', 'الرصيد']];
+      C.accSort(db()).forEach(function (a) {
+        aoa.push([a.code, a.name, TYPE_AR[a.type] || a.type, a.parent || '', C.accountBalance(db(), a.code)]);
+      });
+      return [{ name: 'دليل الحسابات', aoa: aoa, widths: [10, 34, 14, 12, 14] }];
+    },
+    template: function () {
+      return [{ name: 'دليل الحسابات', aoa: [
+        ['الكود', 'الاسم', 'النوع', 'الحساب الأب'],
+        ['5210', 'مصروف صيانة', 'مصروفات', '5000'],
+        ['1130', 'خزينة الفرع', 'أصول', '1100']
+      ], widths: [10, 34, 14, 12] }];
+    },
+    importable: true,
+    importFn: function (wb) {
+      var rows = rowsOf(wb, 0), h = mapHeader(rows[0]), n = { added: 0, updated: 0, errors: [] };
+      rows.slice(1).forEach(function (r) {
+        var code = cell(r, h, ['الكود', 'كود الحساب']), name = cell(r, h, ['الاسم', 'اسم الحساب']);
+        if (!code || !name) return;
+        var a = C.acc(db(), code);
+        var isNew = !a;
+        if (!a) a = { id: C.uid('acc'), updatedAt: 1, opening: 0 };
+        a.code = code; a.name = name;
+        a.type = TYPE_EN[cell(r, h, ['النوع'])] || a.type || 'expense';
+        a.parent = cell(r, h, ['الحساب الأب', 'الأب']) || a.parent || null;
+        a.leaf = !db().accounts.some(function (x) { return x.parent === a.code && x.code !== a.code; });
+        a.updatedAt = Date.now();
+        if (isNew) { db().accounts.push(a); n.added++; } else n.updated++;
+      });
+      return n;
+    }
+  };
+
+  /* 4) الخزينة والبنك */
+  SPECS.cash = {
+    title: 'الخزينة والبنك',
+    exportSheets: function () {
+      var aoa = [['الاسم', 'النوع', 'الحساب', 'الرصيد']];
+      db().cash.forEach(function (c) {
+        aoa.push([c.name, c.kind === 'bank' ? 'بنك' : 'خزينة', C.accName(db(), c.account), C.accountBalance(db(), c.account)]);
+      });
+      var moves = [['رقم', 'التاريخ', 'النوع', 'الطرف', 'المبلغ', 'الخزينة/البنك', 'البيان']];
+      db().payments.forEach(function (p) {
+        moves.push([p.no, C.fmtDate(p.date), PAY_AR[p.type] || p.type, p.partyName || '', C.num(p.amount), C.accName(db(), p.cashAccount || p.fromAccount || ''), p.note || '']);
+      });
+      return [
+        { name: 'الخزائن', aoa: aoa, widths: [22, 10, 26, 14] },
+        { name: 'الحركات', aoa: moves, widths: [12, 12, 12, 24, 14, 22, 26] }
+      ];
+    },
+    template: function () {
+      return [
+        { name: 'الخزائن', aoa: [['الاسم', 'النوع'], ['خزينة الفرع', 'خزينة'], ['بنك CIB', 'بنك']], widths: [22, 10] },
+        { name: 'الحركات', aoa: [
+          ['الرقم', 'التاريخ', 'النوع', 'الطرف', 'المبلغ', 'الخزينة/البنك', 'البيان'],
+          ['', '25/12/2026', 'تحصيل', 'محل عطور النور', 1500, 'الخزينة', 'دفعة من عميل'],
+          ['', '25/12/2026', 'مصروف', '', 300, 'الخزينة', 'شحن أوردر']
+        ], widths: [12, 12, 12, 24, 14, 22, 26] }
+      ];
+    },
+    importable: true,
+    importFn: function (wb) {
+      var n = { added: 0, updated: 0, errors: [] };
+      var rows = rowsOf(wb, 0), h = mapHeader(rows[0]);
+      rows.slice(1).forEach(function (r) {
+        var name = cell(r, h, ['الاسم']);
+        if (!name) return;
+        var c = db().cash.filter(function (x) { return x.name === name; })[0];
+        if (c) { n.updated++; return; }
+        var parent = '1100', maxc = 0;
+        db().accounts.forEach(function (a) { if (a.parent === parent && /^11\d\d$/.test(a.code)) maxc = Math.max(maxc, +a.code); });
+        var code = String(maxc ? maxc + 1 : 1111);
+        db().accounts.push({ id: C.uid('acc'), code: code, name: name, type: 'asset', parent: parent, leaf: true, updatedAt: Date.now() });
+        db().cash.push({ id: C.uid('c'), name: name, kind: cell(r, h, ['النوع']) === 'بنك' ? 'bank' : 'cash', account: code, opening: 0, updatedAt: Date.now() });
+        n.added++;
+      });
+      // حركات الخزينة
+      var mv = rowsOf(wb, 'الحركات');
+      if (mv.length > 1) {
+        var hm = mapHeader(mv[0]);
+        mv.slice(1).forEach(function (r) {
+          var type = PAY_EN[cell(r, hm, ['النوع'])] || 'expense';
+          var amount = numv(r, hm, ['المبلغ']);
+          if (!amount) return;
+          var partyName = cell(r, hm, ['الطرف']);
+          var party = db().parties.filter(function (x) { return x.name === partyName; })[0];
+          var cashName = cell(r, hm, ['الخزينة/البنك', 'الخزينة']);
+          var cash = db().cash.filter(function (x) { return x.name === cashName; })[0] || db().cash[0];
+          var obj = {
+            id: C.uid('pay'), type: type, date: datev(r, hm, ['التاريخ']), amount: amount,
+            cashAccount: cash.account, partyId: party ? party.id : null, partyName: party ? party.name : '',
+            note: cell(r, hm, ['البيان', 'ملاحظات']) || PAY_AR[type]
+          };
+          if (type === 'transfer') { obj.fromAccount = cash.account; obj.toAccount = C.ACC.BANK; }
+          if (type === 'expense') obj.expenseAccount = '5209';
+          var res = C.savePayment(db(), obj);
+          if (res.error) n.errors.push('حركة: ' + res.error); else n.added++;
+        });
+      }
+      return n;
+    }
+  };
+
+  /* 5) الفواتير */
+  SPECS.invoices = {
+    title: 'الفواتير',
+    exportSheets: function () {
+      var head = [['رقم الفاتورة', 'النوع', 'التاريخ', 'الطرف', 'الخصم', 'ملاحظات']];
+      var lines = [['رقم الفاتورة', 'الصنف', 'الكمية', 'الوحدة', 'السعر', 'الضريبة %']];
+      db().invoices.forEach(function (inv) {
+        head.push([inv.no, INV_AR[inv.type] || inv.type, C.fmtDate(inv.date), inv.partyName || '', C.num(inv.discount), inv.notes || '']);
+        inv.items.forEach(function (l) {
+          var it = C.itemById(db(), l.itemId) || {};
+          lines.push([inv.no, it.name || l.name, C.num(l.qty), C.unitLabel(it.unit), C.num(l.price), C.num(l.vat)]);
+        });
+      });
+      return [
+        { name: 'الفواتير', aoa: head, widths: [14, 14, 12, 26, 10, 26] },
+        { name: 'البنود', aoa: lines, widths: [14, 30, 10, 10, 12, 10] }
+      ];
+    },
+    template: function () {
+      return [
+        { name: 'الفواتير', aoa: [
+          ['رقم الفاتورة', 'النوع', 'التاريخ', 'الطرف', 'الخصم', 'ملاحظات'],
+          ['INV-1001', 'فاتورة بيع', '25/12/2026', 'محل عطور النور', 0, '']
+        ], widths: [14, 14, 12, 26, 10, 26] },
+        { name: 'البنود', aoa: [
+          ['رقم الفاتورة', 'الصنف', 'الكمية', 'الوحدة', 'السعر', 'الضريبة %'],
+          ['INV-1001', 'برفان عود رويال 50 مل', 2, 'قطعة', 850, 14]
+        ], widths: [14, 30, 10, 10, 12, 10] }
+      ];
+    },
+    importable: true,
+    importFn: function (wb) {
+      var n = { added: 0, updated: 0, errors: [] };
+      var heads = rowsOf(wb, 0);
+      var hh = mapHeader(heads[0]);
+      var lines = rowsOf(wb, 'البنود');
+      var lh = lines.length ? mapHeader(lines[0]) : {};
+      var byNo = {};
+      lines.slice(1).forEach(function (r) {
+        var no = cell(r, lh, ['رقم الفاتورة', 'الفاتورة']);
+        if (!no) return;
+        var itemName = cell(r, lh, ['الصنف', 'اسم الصنف']);
+        var item = db().items.filter(function (x) { return x.name === itemName || x.code === itemName; })[0];
+        if (!item) { n.errors.push('صنف مش موجود: ' + itemName); return; }
+        var unit = unitOf(cell(r, lh, ['الوحدة']), item.unit);
+        (byNo[no] = byNo[no] || []).push({
+          itemId: item.id, name: item.name,
+          qty: C.toItemQty(item, numv(r, lh, ['الكمية']), unit),
+          price: C.toItemPrice(item, numv(r, lh, ['السعر']), unit),
+          vat: numv(r, lh, ['الضريبة %', 'الضريبة'])
+        });
+      });
+      heads.slice(1).forEach(function (r) {
+        var no = cell(r, hh, ['رقم الفاتورة', 'الفاتورة']);
+        var type = INV_EN[cell(r, hh, ['النوع'])] || 'sale';
+        var partyName = cell(r, hh, ['الطرف', 'العميل', 'المورد']);
+        var party = db().parties.filter(function (x) { return x.name === partyName; })[0];
+        if (!party) { n.errors.push('طرف مش موجود: ' + partyName); return; }
+        var items = byNo[no];
+        if (!items || !items.length) { n.errors.push('فاتورة ' + no + ' من غير بنود'); return; }
+        var existing = db().invoices.filter(function (x) { return x.no === no; })[0];
+        var obj = existing ? Object.assign({}, existing) : { id: C.uid('inv'), no: no };
+        obj.type = type; obj.date = datev(r, hh, ['التاريخ']);
+        obj.partyId = party.id; obj.partyName = party.name;
+        obj.items = items; obj.discount = numv(r, hh, ['الخصم']);
+        obj.notes = cell(r, hh, ['ملاحظات']);
+        var res = C.saveInvoice(db(), obj);
+        if (res.error) n.errors.push(no + ': ' + res.error);
+        else if (existing) n.updated++; else n.added++;
+      });
+      return n;
+    }
+  };
+
+  /* 6) القيود */
+  SPECS.journal = {
+    title: 'القيود',
+    exportSheets: function () {
+      var aoa = [['رقم القيد', 'التاريخ', 'البيان', 'الحساب', 'اسم الحساب', 'مدين', 'دائن']];
+      db().entries.forEach(function (e) {
+        e.lines.forEach(function (l) {
+          aoa.push([e.no || '', C.fmtDate(e.date), e.desc, l.account, C.accName(db(), l.account), C.num(l.debit), C.num(l.credit)]);
+        });
+      });
+      return [{ name: 'القيود', aoa: aoa, widths: [12, 12, 36, 10, 26, 14, 14] }];
+    },
+    template: function () {
+      return [{ name: 'القيود', aoa: [
+        ['رقم القيد', 'التاريخ', 'البيان', 'الحساب', 'مدين', 'دائن'],
+        ['J-1001', '25/12/2026', 'إيجار الشهر', '5201', 3000, 0],
+        ['J-1001', '25/12/2026', 'إيجار الشهر', '1111', 0, 3000]
+      ], widths: [12, 12, 36, 10, 14, 14] }];
+    },
+    importable: true,
+    importFn: function (wb) {
+      var rows = rowsOf(wb, 0), h = mapHeader(rows[0]), n = { added: 0, updated: 0, errors: [] };
+      var groups = {};
+      rows.slice(1).forEach(function (r) {
+        var no = cell(r, h, ['رقم القيد', 'القيد']) || ('J-' + C.uid('x'));
+        var g = groups[no] || (groups[no] = { no: no, date: datev(r, h, ['التاريخ']), desc: cell(r, h, ['البيان']), lines: [] });
+        var acc = cell(r, h, ['الحساب']);
+        var a = C.acc(db(), acc) || db().accounts.filter(function (x) { return x.name === acc; })[0];
+        if (!a) { n.errors.push('حساب مش موجود: ' + acc); return; }
+        g.lines.push({ account: a.code, debit: numv(r, h, ['مدين']), credit: numv(r, h, ['دائن']) });
+      });
+      Object.keys(groups).forEach(function (k) {
+        var g = groups[k];
+        var err = C.validateEntry(g);
+        if (err) { n.errors.push(g.no + ': ' + err); return; }
+        var existing = db().entries.filter(function (e) { return e.no === g.no; })[0];
+        if (existing) { n.errors.push(g.no + ': القيد موجود بالفعل'); return; }
+        C.addEntry(db(), { no: g.no, date: g.date, desc: g.desc, lines: g.lines });
+        n.added++;
+      });
+      return n;
+    }
+  };
+
+  /* 7) التركيبات */
+  SPECS.recipes = {
+    title: 'التركيبات',
+    exportSheets: function () {
+      var head = [['اسم التركيبة', 'المنتج', 'حجم الزجاجة (مل)', 'نسبة التركيز %', 'الهالك %', 'تكلفة الوحدة']];
+      var lines = [['اسم التركيبة', 'المكوّن', 'الكمية', 'الوحدة']];
+      (db().recipes || []).forEach(function (r) {
+        var p = C.itemById(db(), r.productId) || {};
+        head.push([r.name, p.name || '', C.num(r.sizeMl), C.num(r.concPct), C.num(r.wastePct), C.recipeCost(db(), r).unitCost]);
+        (r.items || []).forEach(function (l) {
+          var it = C.itemById(db(), l.itemId) || {};
+          lines.push([r.name, it.name || '', C.num(l.qty), C.unitLabel(it.unit)]);
+        });
+      });
+      return [
+        { name: 'التركيبات', aoa: head, widths: [26, 28, 16, 16, 10, 14] },
+        { name: 'المكونات', aoa: lines, widths: [26, 28, 10, 10] }
+      ];
+    },
+    template: function () {
+      return [
+        { name: 'التركيبات', aoa: [
+          ['اسم التركيبة', 'المنتج', 'حجم الزجاجة (مل)', 'نسبة التركيز %', 'الهالك %'],
+          ['عود رويال 50 مل', 'برفان عود رويال 50 مل', 50, 30, 3]
+        ], widths: [26, 28, 16, 16, 10] },
+        { name: 'المكونات', aoa: [
+          ['اسم التركيبة', 'المكوّن', 'الكمية', 'الوحدة'],
+          ['عود رويال 50 مل', 'زجاجة 50 مل', 1, 'قطعة']
+        ], widths: [26, 28, 10, 10] }
+      ];
+    },
+    importable: true,
+    importFn: function (wb) {
+      var n = { added: 0, updated: 0, errors: [] };
+      var heads = rowsOf(wb, 0), hh = mapHeader(heads[0]);
+      var lines = rowsOf(wb, 'المكونات'), lh = lines.length ? mapHeader(lines[0]) : {};
+      var byName = {};
+      lines.slice(1).forEach(function (r) {
+        var nm = cell(r, lh, ['اسم التركيبة', 'التركيبة']);
+        var itemName = cell(r, lh, ['المكوّن', 'الصنف']);
+        if (!nm || !itemName) return;
+        var it = db().items.filter(function (x) { return x.name === itemName || x.code === itemName; })[0];
+        if (!it) { n.errors.push('مكوّن مش موجود: ' + itemName); return; }
+        var unit = unitOf(cell(r, lh, ['الوحدة']), it.unit);
+        (byName[nm] = byName[nm] || []).push({ itemId: it.id, qty: C.toItemQty(it, numv(r, lh, ['الكمية']), unit) });
+      });
+      heads.slice(1).forEach(function (r) {
+        var nm = cell(r, hh, ['اسم التركيبة', 'التركيبة']);
+        var prodName = cell(r, hh, ['المنتج']);
+        if (!nm || !prodName) return;
+        var prod = db().items.filter(function (x) { return x.name === prodName || x.code === prodName; })[0];
+        if (!prod) { n.errors.push('منتج مش موجود: ' + prodName); return; }
+        var rec = (db().recipes || []).filter(function (x) { return x.name === nm; })[0];
+        var isNew = !rec;
+        if (!rec) rec = { id: C.uid('rec'), updatedAt: 1, items: [] };
+        rec.name = nm; rec.productId = prod.id;
+        rec.sizeMl = numv(r, hh, ['حجم الزجاجة (مل)', 'الحجم']);
+        rec.concPct = numv(r, hh, ['نسبة التركيز %', 'النسبة']);
+        rec.wastePct = numv(r, hh, ['الهالك %', 'الهالك']);
+        rec.outputQty = 1;
+        if (byName[nm]) rec.items = byName[nm];
+        if (isNew) db().recipes.push(rec); else n.updated++;
+        n.added += isNew ? 1 : 0;
+      });
+      return n;
+    }
+  };
+
+  /* 8) أوامر التصنيع (تصدير فقط) */
+  SPECS.productions = {
+    title: 'أوامر التصنيع',
+    exportSheets: function () {
+      var aoa = [['رقم الأمر', 'التاريخ', 'التركيبة', 'المنتج', 'الكمية', 'تكلفة الوحدة', 'الإجمالي']];
+      (db().productions || []).forEach(function (p) {
+        var rec = C.recipeById(db(), p.recipeId) || {};
+        var prod = C.itemById(db(), rec.productId) || {};
+        aoa.push([p.no, C.fmtDate(p.date), rec.name || '', prod.name || '', C.num(p.qty), C.num(p.unitCost), C.num(p.totalCost)]);
+      });
+      return [{ name: 'أوامر التصنيع', aoa: aoa, widths: [14, 12, 26, 28, 10, 14, 14] }];
+    },
+    template: null,
+    importable: false
+  };
+
+  /* 9) الحركات (الخزينة) — تصدير + استيراد */
+  SPECS.payments = {
+    title: 'الحركات',
+    exportSheets: function () { return SPECS.cash.exportSheets().slice(1); },
+    template: function () { return SPECS.cash.template().slice(1); },
+    importable: true,
+    importFn: function (wb) {
+      var n = { added: 0, updated: 0, errors: [] };
+      var mv = rowsOf(wb, 0);
+      if (!mv.length) return n;
+      var hm = mapHeader(mv[0]);
+      mv.slice(1).forEach(function (r) {
+        var type = PAY_EN[cell(r, hm, ['النوع'])] || 'expense';
+        var amount = numv(r, hm, ['المبلغ']);
+        if (!amount) return;
+        var partyName = cell(r, hm, ['الطرف']);
+        var party = db().parties.filter(function (x) { return x.name === partyName; })[0];
+        var cashName = cell(r, hm, ['الخزينة/البنك', 'الخزينة']);
+        var cash = db().cash.filter(function (x) { return x.name === cashName; })[0] || db().cash[0];
+        var obj = {
+          id: C.uid('pay'), type: type, date: datev(r, hm, ['التاريخ']), amount: amount,
+          cashAccount: cash.account, partyId: party ? party.id : null, partyName: party ? party.name : '',
+          note: cell(r, hm, ['البيان', 'ملاحظات']) || PAY_AR[type]
+        };
+        if (type === 'transfer') { obj.fromAccount = cash.account; obj.toAccount = C.ACC.BANK; }
+        if (type === 'expense') obj.expenseAccount = '5209';
+        var res = C.savePayment(db(), obj);
+        if (res.error) n.errors.push('حركة: ' + res.error); else n.added++;
+      });
+      return n;
+    }
+  };
+
+  /* ---------- واجهة ---------- */
+  function bar(key) {
+    var s = SPECS[key];
+    if (!s) return '';
+    return '<div class="btn-row xl-bar" style="margin-bottom:10px">' +
+      '<button class="btn sm" data-xl="export:' + key + '">⤓ تصدير Excel</button>' +
+      (s.template ? '<button class="btn sm" data-xl="template:' + key + '">⤓ نموذج Excel</button>' : '') +
+      (s.importable ? '<button class="btn sm" data-xl="import:' + key + '">⤒ استيراد Excel</button>' : '') +
+      '</div>';
+  }
+
+  function doExport(key) {
+    var s = SPECS[key];
+    if (!s || !ready()) return;
+    writeBook('mazag-' + key, s.exportSheets());
+    window.App.toast('اتنزّل ملف الإكسيل');
+  }
+  function doTemplate(key) {
+    var s = SPECS[key];
+    if (!s || !s.template || !ready()) return;
+    writeBook('mazag-template-' + key, s.template());
+    window.App.toast('اتنزّل النموذج — املا الأعمدة وارجع استورده');
+  }
+  function doImport(key) {
+    var s = SPECS[key];
+    if (!s || !s.importable || !ready()) return;
+    readFile(function (wb) {
+      var n = s.importFn(wb);
+      save();
+      var msg = 'اتضاف ' + (n.added || 0) + ' واتحدّث ' + (n.updated || 0);
+      if (n.errors && n.errors.length) {
+        window.App.toast(msg + ' — ' + n.errors.length + ' مشكلة: ' + n.errors.slice(0, 2).join(' | '), true);
+      } else window.App.toast(msg);
+    });
+  }
+
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('[data-xl]');
+    if (!b) return;
+    var parts = b.getAttribute('data-xl').split(':');
+    if (parts[0] === 'export') doExport(parts[1]);
+    if (parts[0] === 'template') doTemplate(parts[1]);
+    if (parts[0] === 'import') doImport(parts[1]);
+  });
+
+  /* تصدير الجدول الظاهر في التقارير */
+  function exportVisibleTable() {
+    var out = document.getElementById('repOut');
+    var table = out && out.querySelector('table');
+    if (!table) { window.App.toast('مفيش جدول في التقرير', true); return; }
+    var aoa = Array.prototype.map.call(table.querySelectorAll('tr'), function (tr) {
+      return Array.prototype.map.call(tr.children, function (td) { return String(td.textContent || '').trim(); });
+    });
+    writeBook('mazag-report', [{ name: 'التقرير', aoa: aoa, widths: aoa[0].map(function () { return 18; }) }]);
+    window.App.toast('اتنزّل التقرير');
+  }
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('[data-xl-report]');
+    if (b) exportVisibleTable();
+  });
+
+  window.Excel = { bar: bar, export: doExport, template: doTemplate, import: doImport, exportVisibleTable: exportVisibleTable, ready: ready, specs: SPECS };
+})();

@@ -337,6 +337,7 @@
       .sort(function (a, b) { return (b.date + b.no).localeCompare(a.date + a.no); });
     var tabs = ['sale', 'purchase', 'sale_return', 'purchase_return', 'all'];
     var html = pageTitle('الفواتير', list.length + ' فاتورة', '<button class="btn gold" id="newInv">+ فاتورة</button>');
+    html += Excel.bar('invoices');
     html += '<div class="tabs">' + tabs.map(function (t) {
       return '<button data-tab="' + t + '"' + (invTab === t ? ' class="active"' : '') + '>' + (t === 'all' ? 'الكل' : C.INV_TYPES[t].label) + '</button>';
     }).join('') + '</div>';
@@ -540,6 +541,7 @@
     var total = C.stockValue(db);
     var html = pageTitle('المخزون', list.length + ' صنف • قيمة المخزون ' + money(total) + ' ' + cur(),
       '<button class="btn gold" id="newItem">+ صنف</button>');
+    html += Excel.bar('items');
     html += '<div class="card"><div class="card-b tight">' + (list.length ?
       '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الكود</th><th>الصنف</th><th>النوع</th><th class="num">المخزون</th><th class="num">التكلفة</th><th class="num hide-sm">القيمة</th></tr></thead><tbody>' +
       list.map(function (i) {
@@ -666,6 +668,7 @@
     var list = partyList(partyTab);
     var html = pageTitle('العملاء والموردون', list.length + ' (' + (partyTab === 'customer' ? 'عملاء' : 'موردين') + ')',
       '<button class="btn gold" id="newParty">+ ' + (partyTab === 'customer' ? 'عميل' : 'مورد') + '</button>');
+    html += Excel.bar('parties');
     html += '<div class="tabs">' +
       '<button data-ptab="customer"' + (partyTab === 'customer' ? ' class="active"' : '') + '>العملاء</button>' +
       '<button data-ptab="supplier"' + (partyTab === 'supplier' ? ' class="active"' : '') + '>الموردون</button></div>';
@@ -781,6 +784,7 @@
     }).join('');
     var pays = db.payments.slice().sort(function (a, b) { return (b.date + b.no).localeCompare(a.date + a.no); });
     var html = pageTitle('الخزينة والبنك', 'الأرصدة الحالية', '<button class="btn gold" id="newCash">+ خزينة/بنك</button>');
+    html += Excel.bar('cash');
     html += '<div class="kpis">' + cards + '</div>';
     html += '<div class="card"><div class="card-h"><h2>حركة جديدة</h2></div><div class="card-b"><div class="btn-row">' +
       '<button class="btn gold" data-pay="receipt">تحصيل من عميل</button>' +
@@ -913,6 +917,7 @@
     var db = App.db;
     var list = db.entries.slice().sort(function (a, b) { return (b.date + (b.no || '')).localeCompare(a.date + (a.no || '')); });
     var html = pageTitle('القيود اليومية', list.length + ' قيد', '<button class="btn gold" id="newEntry">+ قيد يدوي</button>');
+    html += Excel.bar('journal');
     html += '<div class="card"><div class="card-b tight">' + (list.length ?
       '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>رقم</th><th>التاريخ</th><th>البيان</th><th class="num">مدين</th><th class="num">دائن</th></tr></thead><tbody>' +
       list.slice(0, 400).map(function (e) {
@@ -1017,6 +1022,7 @@
         '<td class="num">' + money(Math.abs(bal)) + '</td></tr>';
     }).join('');
     var html = pageTitle('دليل الحسابات', db.accounts.length + ' حساب', '<button class="btn gold" id="newAcc">+ حساب</button>');
+    html += Excel.bar('accounts');
     html += '<div class="card"><div class="card-b tight"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>الكود</th><th>الحساب</th><th>النوع</th><th class="num">الرصيد</th></tr></thead><tbody>' + rows + '</tbody></table></div></div></div>';
     main.innerHTML = html;
     main.addEventListener('click', function (e) {
@@ -1106,7 +1112,8 @@
       types.map(function (t) { return '<option value="' + t[0] + '"' + (reportType === t[0] ? ' selected' : '') + '>' + t[1] + '</option>'; }).join('') +
       '</select></div>' +
       '<div id="repFilters"></div>' +
-      '<div class="btn-row"><button class="btn gold" id="repGo">عرض</button><button class="btn" id="repPrint">طباعة</button></div>' +
+      '<div class="btn-row"><button class="btn gold" id="repGo">عرض</button><button class="btn" id="repPrint">طباعة</button>' +
+      '<button class="btn" data-xl-report="1">⤓ تصدير التقرير Excel</button></div>' +
       '</div></div>' +
       '<div id="repOut"></div>';
     main.innerHTML = html;
@@ -1321,19 +1328,17 @@
       '<button class="btn" id="bkUp">استرجاع من نسخة</button></div>' +
       '<div class="hint" style="margin-top:6px">خد نسخة كل فترة — لو الموبايل ضاع، النسخة دي ترجعلك كل حاجة.</div></div></div>';
 
-    html += '<div class="card"><div class="card-h"><h2>تصدير / استيراد Excel (CSV)</h2></div><div class="card-b">' +
-      '<div class="hint" style="margin-bottom:8px">الملفات بتفتح في Excel مباشرة. الاستيراد بيقرأ نفس شكل الأعمدة.</div>' +
-      '<div class="btn-row">' +
-      '<button class="btn sm" data-exp="items">تصدير الأصناف</button>' +
-      '<button class="btn sm" data-exp="parties">تصدير العملاء والموردين</button>' +
-      '<button class="btn sm" data-exp="invoices">تصدير الفواتير</button>' +
-      '<button class="btn sm" data-exp="entries">تصدير القيود</button>' +
-      '<button class="btn sm" data-exp="payments">تصدير الحركات</button>' +
-      '<button class="btn sm" data-exp="accounts">تصدير دليل الحسابات</button>' +
-      '</div><div class="btn-row" style="margin-top:8px">' +
-      '<button class="btn sm" data-imp="items">استيراد أصناف</button>' +
-      '<button class="btn sm" data-imp="parties">استيراد عملاء/موردين</button>' +
-      '</div></div></div>';
+    var xlTables = [['items', 'الأصناف'], ['parties', 'العملاء والموردين'], ['accounts', 'دليل الحسابات'],
+      ['invoices', 'الفواتير'], ['journal', 'القيود'], ['payments', 'حركات الخزينة'],
+      ['recipes', 'التركيبات'], ['productions', 'أوامر التصنيع']];
+    html += '<div class="card"><div class="card-h"><h2>Excel: تصدير / نموذج / استيراد</h2></div><div class="card-b">' +
+      '<div class="hint" style="margin-bottom:8px">كل شاشة فيها نفس الأزرار فوق الجدول. النموذج ملف جاهز بأسماء الأعمدة وصف مثال — املا الأعمدة وارجع استورده.</div>' +
+      xlTables.map(function (t) {
+        return '<div class="set-row"><div class="grow"><div class="lbl">' + t[1] + '</div></div>' +
+          '<button class="btn sm" data-xl="export:' + t[0] + '">تصدير</button>' +
+          '<button class="btn sm" data-xl="template:' + t[0] + '">نموذج</button>' +
+          '<button class="btn sm" data-xl="import:' + t[0] + '">استيراد</button></div>';
+      }).join('') + '</div></div>';
 
     html += '<div class="card"><div class="card-h"><h2>بيانات تجريبية</h2></div><div class="card-b">' +
       '<div class="hint" style="margin-bottom:8px">بتضيف شوية أصناف وفواتير للتجربة عشان تشوف البرنامج شغال. الأفضل تجربها في الأول وبعدها امسحها.</div>' +
@@ -1555,6 +1560,7 @@
       return (b.date + b.no).localeCompare(a.date + a.no);
     });
     var html = pageTitle('التصنيع', 'من الخامات للمنتج النهائي', '<button class="btn gold" id="mfgNew">' + (mfgTab === 'recipes' ? '+ تركيبة' : '+ أمر تصنيع') + '</button>');
+    html += Excel.bar(mfgTab === 'recipes' ? 'recipes' : 'productions');
     html += '<div class="tabs">' +
       '<button data-mtab="recipes"' + (mfgTab === 'recipes' ? ' class="active"' : '') + '>التركيبات</button>' +
       '<button data-mtab="orders"' + (mfgTab === 'orders' ? ' class="active"' : '') + '>أوامر التصنيع</button></div>';
