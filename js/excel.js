@@ -93,20 +93,20 @@
   SPECS.items = {
     title: 'الأصناف',
     exportSheets: function () {
-      var aoa = [['الكود', 'الاسم', 'النوع', 'الوحدة', 'التكلفة', 'سعر البيع', 'الحد الأدنى', 'المخزون', 'القيمة']];
+      var aoa = [['الكود', 'الاسم', 'النوع', 'الوحدة', 'التكلفة', 'سعر البيع', 'الحد الأدنى', 'المخزن', 'المخزون', 'القيمة']];
       db().items.forEach(function (i) {
         var q = C.stockOf(db(), i.id);
-        aoa.push([i.code || '', i.name, CAT_AR[i.cat] || 'أخرى', C.unitLabel(i.unit), C.num(i.cost), C.num(i.salePrice), C.num(i.minQty), q, C.r2(q * C.num(i.cost))]);
+        aoa.push([i.code || '', i.name, CAT_AR[i.cat] || 'أخرى', C.unitLabel(i.unit), C.num(i.cost), C.num(i.salePrice), C.num(i.minQty), C.whName(db(), i.wh), q, C.r2(q * C.num(i.cost))]);
       });
       return [{ name: 'الأصناف', aoa: aoa, widths: [12, 32, 12, 10, 12, 12, 12, 12, 14] }];
     },
     template: function () {
       return [{ name: 'الأصناف', aoa: [
-        ['الكود', 'الاسم', 'النوع', 'الوحدة', 'التكلفة', 'سعر البيع', 'الحد الأدنى'],
-        ['OIL-100', 'زيت عود هندي', 'زيوت', 'جرام', 0.35, 0, 100],
-        ['BTL-050', 'زجاجة 50 مل', 'زجاجات', 'قطعة', 12, 0, 50],
-        ['FIN-100', 'برفان عود رويال 50 مل', 'منتج نهائي', 'قطعة', 0, 850, 5]
-      ], widths: [12, 32, 12, 10, 12, 12, 12] }];
+        ['الكود', 'الاسم', 'النوع', 'الوحدة', 'التكلفة', 'سعر البيع', 'الحد الأدنى', 'المخزن'],
+        ['OIL-100', 'زيت عود هندي', 'زيوت', 'جرام', 0.35, 0, 100, 'مخزن الزيوت'],
+        ['BTL-050', 'زجاجة 50 مل', 'زجاجات', 'قطعة', 12, 0, 50, 'مخزن الزجاجات'],
+        ['FIN-100', 'برفان عود رويال 50 مل', 'منتج نهائي', 'قطعة', 0, 850, 5, 'مخزن المنتجات التامة']
+      ], widths: [12, 32, 12, 10, 12, 12, 12, 20] }];
     },
     importable: true,
     importFn: function (wb) {
@@ -126,6 +126,12 @@
         if (cost) it.cost = cost;
         it.salePrice = numv(r, h, ['سعر البيع', 'السعر']);
         it.minQty = numv(r, h, ['الحد الأدنى', 'حد الطلب']);
+        var whNameVal = cell(r, h, ['المخزن']);
+        if (whNameVal) {
+          var w = C.warehouses(db()).filter(function (x) { return x.name === whNameVal; })[0];
+          if (w) it.wh = w.id; else { n.notes = n.notes || []; n.notes.push('مخزن غير معروف: ' + whNameVal); }
+        }
+        if (!it.wh) it.wh = C.defaultWhId(db());
         it.updatedAt = Date.now();
         if (isNew) { db().items.push(it); n.added++; } else n.updated++;
       });
@@ -465,6 +471,35 @@
         if (byName[nm]) rec.items = byName[nm];
         if (isNew) db().recipes.push(rec); else n.updated++;
         n.added += isNew ? 1 : 0;
+      });
+      return n;
+    }
+  };
+
+  /* 7ب) المخازن */
+  SPECS.warehouses = {
+    title: 'المخازن',
+    exportSheets: function () {
+      var aoa = [['الاسم', 'النوع', 'قيمة المخزون']];
+      C.warehouses(db()).forEach(function (w) {
+        aoa.push([w.name, C.WH_KINDS[w.kind] || w.kind, C.whValue(db(), w.id)]);
+      });
+      return [{ name: 'المخازن', aoa: aoa, widths: [24, 16, 16] }];
+    },
+    template: function () {
+      return [{ name: 'المخازن', aoa: [['الاسم', 'النوع'], ['مخزن الهدايا', 'رئيسي']], widths: [24, 16] }];
+    },
+    importable: true,
+    importFn: function (wb) {
+      var rows = rowsOf(wb, 0), h = mapHeader(rows[0]), n = { added: 0, updated: 0, errors: [] };
+      var kinds = {}; Object.keys(C.WH_KINDS).forEach(function (k) { kinds[C.WH_KINDS[k]] = k; });
+      rows.slice(1).forEach(function (r) {
+        var name = cell(r, h, ['الاسم', 'اسم المخزن']);
+        if (!name) return;
+        var ex = C.warehouses(db()).filter(function (w) { return w.name === name; })[0];
+        if (ex) { n.updated++; return; }
+        db().warehouses.push({ id: C.uid('wh'), name: name, kind: kinds[cell(r, h, ['النوع'])] || 'main', updatedAt: Date.now() });
+        n.added++;
       });
       return n;
     }

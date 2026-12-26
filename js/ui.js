@@ -10,9 +10,13 @@
   /* ---------- تخزين ---------- */
   function normalize(db) {
     var base = C.emptyDb();
-    ['accounts', 'entries', 'invoices', 'items', 'moves', 'parties', 'payments', 'cash', 'recipes', 'productions'].forEach(function (k) {
+    ['accounts', 'entries', 'invoices', 'items', 'moves', 'parties', 'payments', 'cash', 'recipes', 'productions', 'warehouses', 'transfers'].forEach(function (k) {
       if (!Array.isArray(db[k])) db[k] = base[k];
     });
+    if (!db.warehouses.length) db.warehouses = C.defaultWarehouses();
+    var dw = C.defaultWhId(db);
+    (db.items || []).forEach(function (it) { if (!it.wh) it.wh = dw; });
+    (db.moves || []).forEach(function (m) { if (!m.wh) m.wh = dw; });
     (db.items || []).forEach(function (it) {
       var code = C.unitCode(it.unit);
       if (it.unit !== code) it.unit = code;
@@ -127,7 +131,7 @@
   var ROUTES = {
     dash: renderDash, invoices: renderInvoices, items: renderItems, parties: renderParties,
     cash: renderCash, journal: renderJournal, accounts: renderAccounts, reports: renderReports,
-    manufacturing: renderManufacturing, settings: renderSettings
+    manufacturing: renderManufacturing, warehouses: renderWarehouses, settings: renderSettings
   };
   function go(hash) { location.hash = hash; }
   function route() {
@@ -377,6 +381,7 @@
       fld('نوع الفاتورة', select('type', Object.keys(C.INV_TYPES).map(function (k) { return [k, C.INV_TYPES[k].label]; }), t)) +
       fld('التاريخ', dateInput('date', inv ? inv.date : today())) +
       '</div>' +
+      fld('المخزن', select('wh', C.warehouses(db).map(function (w) { return [w.id, w.name]; }), inv ? (inv.wh || C.defaultWhId(db)) : C.defaultWhId(db))) +
       fld(isSale ? 'العميل' : 'المورد',
         '<div style="display:flex;gap:6px"><div style="flex:1">' + select('partyId', partyOpts, inv ? inv.partyId : '') + '</div>' +
         '<button class="btn sm" data-addparty="1">+ جديد</button></div>') +
@@ -501,6 +506,7 @@
         if (!lines.length) { $('#invErr', root).textContent = 'ضيف صنف واحد على الأقل'; return false; }
         var obj = {
           id: inv ? inv.id : null, no: inv ? inv.no : null, type: f.type, date: f.date,
+          wh: f.wh || C.defaultWhId(db),
           partyId: f.partyId, partyName: partyName(f.partyId), items: lines,
           discount: C.num($('#disc', root).value), notes: f.notes
         };
@@ -539,14 +545,15 @@
   function renderItems(main) {
     var db = App.db;
     var list = db.items.slice().sort(function (a, b) { return (a.code || '').localeCompare(b.code || '') || a.name.localeCompare(b.name, 'ar'); });
-    var total = C.stockValue(db);
+    var total = App.whFilter ? C.stockValue(db, App.whFilter) : C.stockValue(db);
     var html = pageTitle('المخزون', list.length + ' صنف • قيمة المخزون ' + money(total) + ' ' + cur(),
       '<button class="btn gold" id="newItem">+ صنف</button>');
     html += Excel.bar('items');
+    html += '<div class="card"><div class="card-b">' + fld('المخزن', select('whFilter', [['', 'كل المخازن']].concat(C.warehouses(db).map(function (w) { return [w.id, w.name]; })), App.whFilter || '')) + '</div></div>';
     html += '<div class="card"><div class="card-b tight">' + (list.length ?
       '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الكود</th><th>الصنف</th><th class="hide-sm">النوع</th><th class="num">المخزون</th><th class="num">التكلفة</th><th class="num hide-sm">القيمة</th></tr></thead><tbody>' +
       list.map(function (i) {
-        var q = C.stockOf(db, i.id);
+        var q = C.stockOf(db, i.id, App.whFilter || null);
         return '<tr data-item="' + i.id + '"><td>' + esc(i.code || '') + '</td><td>' + esc(i.name) +
           (C.num(i.minQty) > 0 && q <= C.num(i.minQty) ? ' <span class="pill ret">تحت الحد</span>' : '') +
           '</td><td class="hide-sm">' + esc((C.ITEM_CATS.find(function (c) { return c[0] === i.cat; }) || ['', 'أخرى'])[1]) + '</td>' +
@@ -560,6 +567,8 @@
       if (r) openItem(r.getAttribute('data-item'));
     });
     $('#newItem').onclick = function () { openItem(null); };
+    var wf = $('[name=whFilter]', main);
+    if (wf) wf.onchange = function () { App.whFilter = this.value || null; render(); };
   }
 
   function openItem(id) {
@@ -574,6 +583,7 @@
       fld('سعر البيع', input('salePrice', it ? it.salePrice : 0, { num: true })) +
       '</div>' +
       '<div class="grid2">' +
+      fld('المخزن', select('wh', C.warehouses(db).map(function (w) { return [w.id, w.name]; }), it ? (it.wh || C.defaultWhId(db)) : C.defaultWhId(db))) +
       fld('الحد الأدنى للمخزون', input('minQty', it ? it.minQty : 0, { num: true })) +
       fld('تكلفة الوحدة', input('cost', it ? it.cost : 0, { num: true }), 'بتتحسب تلقائي من الشراء والتصنيع — تقدر تعدلها') +
       '</div>' +
@@ -590,6 +600,7 @@
         if (!f.name) { toast('اكتب اسم الصنف', true); return false; }
         var obj = it || { id: C.uid('it'), cost: 0, updatedAt: 1 };
         obj.code = f.code; obj.name = f.name; obj.cat = f.cat; obj.unit = C.unitCode(f.unit);
+        obj.wh = f.wh || C.defaultWhId(db);
         obj.salePrice = C.num(f.salePrice); obj.minQty = C.num(f.minQty);
         if (f.cost !== '' && f.cost !== undefined) obj.cost = C.num(f.cost);
         obj.updatedAt = Date.now();
@@ -618,8 +629,11 @@
     var db = App.db;
     var curQ = C.stockOf(db, item.id);
     var title = kind === 'count' ? 'جرد صنف — ' + item.name : (kind === 'in' ? 'إضافة مخزون' : 'صرف مخزون');
-    var body = (kind === 'count'
-      ? fld('الكمية الفعلية بعد الجرد', input('qty', curQ, { num: true }), 'المخزون في النظام: ' + C.qty(curQ))
+    var whOpts = C.warehouses(db).map(function (w) { return [w.id, w.name]; });
+    var curWh = item.wh || C.defaultWhId(db);
+    var body = fld('المخزن', select('wh', whOpts, curWh)) +
+      (kind === 'count'
+      ? fld('الكمية الفعلية بعد الجرد', input('qty', C.stockOf(db, item.id, curWh), { num: true }), 'المخزون في النظام في المخزن ده: ' + C.qty(C.stockOf(db, item.id, curWh)))
       : fld('الكمية', input('qty', 1, { num: true }))) +
       fld('التكلفة للوحدة', input('cost', item.cost || 0, { num: true }), kind === 'in' ? 'بتتحدث المتوسط المرجح' : 'بتتسجل بسعر التكلفة الحالي') +
       fld('التاريخ', dateInput('date', today())) +
@@ -628,12 +642,14 @@
       onSave: function (root) {
         var f = readForm(root);
         var q = C.num(f.qty), cost = C.num(f.cost);
+        var wh = f.wh || curWh;
+        var curQ2 = C.stockOf(db, item.id, wh);
         if (kind === 'count') {
-          var diff = C.r2(q - curQ);
+          var diff = C.r2(q - curQ2);
           if (!diff) { toast('مفيش فرق'); return; }
-          C.addMove(db, { date: f.date, itemId: item.id, qty: diff, cost: item.cost, type: 'count', ref: 'جرد', note: f.note });
+          C.addMove(db, { date: f.date, itemId: item.id, qty: diff, cost: item.cost, wh: wh, type: 'count', ref: 'جرد', note: f.note });
           var it = C.itemById(db, item.id);
-          if (diff > 0) it.cost = C.r2(((curQ > 0 ? curQ : 0) * C.num(it.cost) + diff * cost) / (curQ + diff));
+          if (diff > 0) it.cost = C.r2(((curQ2 > 0 ? curQ2 : 0) * C.num(it.cost) + diff * cost) / (curQ2 + diff));
           var val = Math.abs(diff) * C.num(it.cost);
           var stockAcc = C.STOCK_ACC[it.cat || 'other'];
           var lines = diff > 0
@@ -644,8 +660,8 @@
           if (!q) { toast('اكتب كمية', true); return false; }
           var signed = kind === 'in' ? q : -q;
           var itm = C.itemById(db, item.id);
-          if (kind === 'in' && itm) itm.cost = C.r2(((curQ > 0 ? curQ : 0) * C.num(itm.cost) + q * cost) / (curQ + q));
-          C.addMove(db, { date: f.date, itemId: item.id, qty: signed, cost: cost || item.cost, type: kind, ref: f.note, note: f.note });
+          if (kind === 'in' && itm) itm.cost = C.r2(((curQ2 > 0 ? curQ2 : 0) * C.num(itm.cost) + q * cost) / (curQ2 + q));
+          C.addMove(db, { date: f.date, itemId: item.id, qty: signed, cost: cost || item.cost, wh: wh, type: kind, ref: f.note, note: f.note });
           if (cost) {
             var val2 = Math.abs(q) * cost;
             var acc = C.STOCK_ACC[(C.itemById(db, item.id) || {}).cat || 'other'];
@@ -1082,6 +1098,11 @@
         root.addEventListener('click', function (e) {
           if (e.target.hasAttribute('data-print')) printHTML(invoicePrintHTML(inv));
           if (e.target.hasAttribute('data-edit')) { root.remove(); openInvoice(inv.id); }
+          if (e.target.hasAttribute('data-finish')) {
+            var res = C.finishProduction(db, pr.id);
+            if (res.error) toast(res.error, true);
+            else { save(); toast('اتنقل للمخزن النهائي'); }
+          }
           if (e.target.hasAttribute('data-del')) {
             confirmBox('حذف الفاتورة ' + esc(inv.no) + '؟ هيتشال قيدها وحركة المخزون.', function () {
               C.deleteInvoice(db, inv.id); save(); toast('اتحذفت الفاتورة');
@@ -1099,6 +1120,7 @@
   var reportType = 'trial';
   var repAcc = '';
   var repParty = '';
+  var repWh = '';
   function renderReports(main) {
     var db = App.db;
     var types = [
@@ -1123,6 +1145,9 @@
     if (reportType === 'ledger') {
       $('#repFilters').innerHTML = fld('الحساب', select('repAcc', C.accSort(db).map(function (a) { return [a.code, a.code + ' — ' + a.name]; }), repAcc || C.ACC.CASH));
       $('[name=repAcc]').onchange = function () { repAcc = this.value; drawReport(); };
+    } else if (reportType === 'stock') {
+      $('#repFilters').innerHTML = fld('المخزن', select('repWh', [['', 'كل المخازن']].concat(C.warehouses(db).map(function (w) { return [w.id, w.name]; })), repWh));
+      $('[name=repWh]').onchange = function () { repWh = this.value; drawReport(); };
     } else if (reportType === 'statement') {
       $('#repFilters').innerHTML = fld('الطرف', select('repParty', [['', '— اختر —']].concat(db.parties.map(function (p) { return [p.id, p.name + (p.type === 'customer' ? ' (عميل)' : ' (مورد)')]; })), repParty));
       $('[name=repParty]').onchange = function () { repParty = this.value; drawReport(); };
@@ -1279,17 +1304,26 @@
         '<table><thead><tr><th>المنتج والنسبة والمكونات</th><th>تكلفة الزيت</th><th>تكلفة الكحول</th><th>تكلفة الوحدة</th><th>سعر البيع</th><th>الربح</th><th>الهامش</th></tr></thead><tbody>' + rowsP + '</tbody></table>';
     }
     if (reportType === 'stock') {
+      var whId = repWh || null;
       var items = db.items.slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'ar'); });
       var b5 = items.map(function (i) {
-        var q = C.stockOf(db, i.id);
-        return '<tr><td>' + esc(i.code || '') + '</td><td class="wrap">' + esc(i.name) + '</td><td class="num">' + C.qty(q) + '</td><td class="num">' + money(i.cost) + '</td><td class="num">' + money(q * C.num(i.cost)) + '</td></tr>';
+        var q = C.stockOf(db, i.id, whId);
+        if (whId && !q) return '';
+        return '<tr><td>' + esc(i.code || '') + '</td><td class="wrap">' + esc(i.name) + '</td><td>' + esc(C.whName(db, i.wh)) + '</td><td class="num">' + C.qty(q) + ' ' + esc(C.unitLabel(i.unit)) + '</td><td class="num">' + money(i.cost) + '</td><td class="num">' + money(q * C.num(i.cost)) + '</td></tr>';
       }).join('');
-      out.title = 'جرد المخزون';
-      out.html = '<div class="card"><div class="card-b tight"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>الكود</th><th>الصنف</th><th class="num">الكمية</th><th class="num">التكلفة</th><th class="num">القيمة</th></tr></thead><tbody>' + b5 +
-        '</tbody><tfoot><tr><td colspan="4">إجمالي قيمة المخزون</td><td class="num">' + money(C.stockValue(db)) + '</td></tr></tfoot></table></div></div></div>';
-      out.print = docHead('جرد المخزون', 'كما في ' + C.fmtDate(today())) +
-        '<table><thead><tr><th>الكود</th><th>الصنف</th><th>الكمية</th><th>التكلفة</th><th>القيمة</th></tr></thead><tbody>' + b5 +
-        '</tbody><tfoot><tr><th colspan="4">الإجمالي</th><th class="num">' + money(C.stockValue(db)) + '</th></tr></tfoot></table>';
+      var totalV = whId ? C.stockValue(db, whId) : C.stockValue(db);
+      out.title = 'جرد المخزون' + (whId ? ' — ' + C.whName(db, whId) : '');
+      var sum = C.warehouses(db).map(function (w) {
+        return '<tr><td class="wrap">' + esc(w.name) + '</td><td class="num">' + money(C.whValue(db, w.id)) + '</td></tr>';
+      }).join('');
+      out.html = '<div class="card"><div class="card-b"><div class="sec">قيمة المخزون لكل مخزن</div><table class="tbl"><tbody>' + sum +
+        '<tr class="total-row"><td>الإجمالي</td><td class="num">' + money(C.stockValue(db)) + '</td></tr></tbody></table></div></div>' +
+        '<div class="card"><div class="card-b tight"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>الكود</th><th>الصنف</th><th>المخزن</th><th class="num">الكمية</th><th class="num">التكلفة</th><th class="num">القيمة</th></tr></thead><tbody>' + b5 +
+        '</tbody><tfoot><tr><td colspan="5">إجمالي قيمة المخزون</td><td class="num">' + money(totalV) + '</td></tr></tfoot></table></div></div></div>';
+      out.print = docHead('جرد المخزون' + (whId ? ' — ' + C.whName(db, whId) : ''), 'كما في ' + C.fmtDate(today())) +
+        '<table><thead><tr><th>الكود</th><th>الصنف</th><th>المخزن</th><th>الكمية</th><th>التكلفة</th><th>القيمة</th></tr></thead><tbody>' + b5 +
+        '</tbody><tfoot><tr><th colspan="5">الإجمالي</th><th class="num">' + money(totalV) + '</th></tr></tfoot></table>' +
+        '<table style="margin-top:10px"><thead><tr><th>المخزن</th><th>القيمة</th></tr></thead><tbody>' + sum + '</tbody></table>';
     }
     return out;
   }
@@ -1331,7 +1365,7 @@
 
     var xlTables = [['items', 'الأصناف'], ['parties', 'العملاء والموردين'], ['accounts', 'دليل الحسابات'],
       ['invoices', 'الفواتير'], ['journal', 'القيود'], ['payments', 'حركات الخزينة'],
-      ['recipes', 'التركيبات'], ['productions', 'أوامر التصنيع']];
+      ['recipes', 'التركيبات'], ['productions', 'أوامر التصنيع'], ['warehouses', 'المخازن']];
     html += '<div class="card"><div class="card-h"><h2>Excel: تصدير / نموذج / استيراد</h2></div><div class="card-b">' +
       '<div class="hint" style="margin-bottom:8px">كل شاشة فيها نفس الأزرار فوق الجدول. النموذج ملف جاهز بأسماء الأعمدة وصف مثال — املا الأعمدة وارجع استورده.</div>' +
       xlTables.map(function (t) {
@@ -1493,22 +1527,28 @@
       { code: 'ALC-001', name: 'كحول إيثيلي 96%', cat: 'alcohol', unit: 'l', salePrice: 0, minQty: 5 },
       { code: 'FIN-001', name: 'برفان عود رويال 50 مل', cat: 'finished', unit: 'pc', salePrice: 850, minQty: 5 },
       { code: 'FIN-002', name: 'برفان مسك أبيض 100 مل', cat: 'finished', unit: 'pc', salePrice: 650, minQty: 5 }
-    ].map(function (i) { return Object.assign({ id: C.uid('it'), cost: 0, updatedAt: Date.now() }, i); });
+    ].map(function (i) {
+      var whByCat = { oil: 'wh_oil', bottle: 'wh_bottles', alcohol: 'wh_alcohol', finished: 'wh_finished' };
+      return Object.assign({ id: C.uid('it'), cost: 0, updatedAt: Date.now(), wh: whByCat[i.cat] || C.defaultWhId(db) }, i);
+    });
     db.items.push.apply(db.items, items);
     var byCode = {};
     items.forEach(function (i) { byCode[i.code] = i; });
 
     C.savePayment(db, { type: 'capital', date: C.addDays(today(), -40), amount: 60000, cashAccount: C.ACC.CASH, note: 'رأس مال افتتاحي' });
     C.saveInvoice(db, {
-      type: 'purchase', date: C.addDays(today(), -35), partyId: s1.id, partyName: s1.name,
+      type: 'purchase', date: C.addDays(today(), -35), partyId: s1.id, partyName: s1.name, wh: 'wh_oil',
       items: [
         { itemId: byCode['OIL-001'].id, name: byCode['OIL-001'].name, qty: 2, price: 12000, vat: 0 },
-        { itemId: byCode['OIL-002'].id, name: byCode['OIL-002'].name, qty: 2, price: 7000, vat: 0 },
-        { itemId: byCode['ALC-001'].id, name: byCode['ALC-001'].name, qty: 20, price: 180, vat: 14 }
+        { itemId: byCode['OIL-002'].id, name: byCode['OIL-002'].name, qty: 2, price: 7000, vat: 0 }
       ]
     });
     C.saveInvoice(db, {
-      type: 'purchase', date: C.addDays(today(), -30), partyId: s2.id, partyName: s2.name,
+      type: 'purchase', date: C.addDays(today(), -34), partyId: s1.id, partyName: s1.name, wh: 'wh_alcohol',
+      items: [{ itemId: byCode['ALC-001'].id, name: byCode['ALC-001'].name, qty: 20, price: 180, vat: 14 }]
+    });
+    C.saveInvoice(db, {
+      type: 'purchase', date: C.addDays(today(), -30), partyId: s2.id, partyName: s2.name, wh: 'wh_bottles',
       items: [
         { itemId: byCode['BTL-050'].id, name: byCode['BTL-050'].name, qty: 300, price: 12, vat: 14 },
         { itemId: byCode['BTL-100'].id, name: byCode['BTL-100'].name, qty: 150, price: 18, vat: 14 }
@@ -1518,8 +1558,13 @@
     var fin1 = byCode['FIN-001'], fin2 = byCode['FIN-002'];
     var cost1 = C.r2(12000 * 0.03 + 12 + 180 * 0.08);
     var cost2 = C.r2(7000 * 0.04 + 18 + 180 * 0.1);
-    C.addMove(db, { date: C.addDays(today(), -20), itemId: fin1.id, qty: 60, cost: cost1, type: 'in', ref: 'إنتاج', note: 'إنتاج' });
-    C.addMove(db, { date: C.addDays(today(), -20), itemId: fin2.id, qty: 40, cost: cost2, type: 'in', ref: 'إنتاج', note: 'إنتاج' });
+    C.addMove(db, { date: C.addDays(today(), -20), itemId: fin1.id, qty: 60, cost: cost1, wh: 'wh_finished', type: 'in', ref: 'إنتاج', note: 'إنتاج' });
+    C.addMove(db, { date: C.addDays(today(), -20), itemId: fin2.id, qty: 40, cost: cost2, wh: 'wh_finished', type: 'in', ref: 'إنتاج', note: 'إنتاج' });
+    C.addMove(db, { date: C.addDays(today(), -20), itemId: byCode['OIL-001'].id, qty: -1.8, cost: 12000, wh: 'wh_oil', type: 'out', ref: 'إنتاج', note: 'إنتاج' });
+    C.addMove(db, { date: C.addDays(today(), -20), itemId: byCode['OIL-002'].id, qty: -1.6, cost: 7000, wh: 'wh_oil', type: 'out', ref: 'إنتاج', note: 'إنتاج' });
+    C.addMove(db, { date: C.addDays(today(), -20), itemId: byCode['BTL-050'].id, qty: -60, cost: 12, wh: 'wh_bottles', type: 'out', ref: 'إنتاج', note: 'إنتاج' });
+    C.addMove(db, { date: C.addDays(today(), -20), itemId: byCode['BTL-100'].id, qty: -40, cost: 18, wh: 'wh_bottles', type: 'out', ref: 'إنتاج', note: 'إنتاج' });
+    C.addMove(db, { date: C.addDays(today(), -20), itemId: byCode['ALC-001'].id, qty: -8.8, cost: 180, wh: 'wh_alcohol', type: 'out', ref: 'إنتاج', note: 'إنتاج' });
     fin1.cost = cost1; fin2.cost = cost2;
     var lines = [
       { account: C.STOCK_ACC.finished, debit: C.r2(60 * cost1 + 40 * cost2), credit: 0 },
@@ -1532,14 +1577,14 @@
     C.addEntry(db, { date: C.addDays(today(), -20), desc: 'إنتاج برفانات — تحويل خامات لمنتج نهائي', ref: 'إنتاج', lines: lines });
 
     C.saveInvoice(db, {
-      type: 'sale', date: C.addDays(today(), -10), partyId: c1.id, partyName: c1.name,
+      type: 'sale', date: C.addDays(today(), -10), partyId: c1.id, partyName: c1.name, wh: 'wh_finished',
       items: [
         { itemId: fin1.id, name: fin1.name, qty: 12, price: 850, vat: 14 },
         { itemId: fin2.id, name: fin2.name, qty: 8, price: 650, vat: 14 }
       ]
     });
     C.saveInvoice(db, {
-      type: 'sale', date: C.addDays(today(), -4), partyId: c2.id, partyName: c2.name,
+      type: 'sale', date: C.addDays(today(), -4), partyId: c2.id, partyName: c2.name, wh: 'wh_finished',
       items: [
         { itemId: fin1.id, name: fin1.name, qty: 5, price: 900, vat: 14 },
         { itemId: byCode['BTL-050'].id, name: byCode['BTL-050'].name, qty: 20, price: 25, vat: 14 }
@@ -1809,6 +1854,10 @@
       fld('التاريخ', dateInput('date', pr ? pr.date : today())) +
       '</div>' +
       fld('الهالك % (اختياري)', input('wastePct', pr ? pr.wastePct : '', { num: true }), 'لو سايبه فاضي بياخد نسبة التركيبة') +
+      '<div class="grid2">' +
+      fld('إنتاج في مخزن', select('wh', C.warehouses(db).map(function (w) { return [w.id, w.name]; }), pr ? (pr.wh || C.whOfKind(db, 'finished')) : C.whOfKind(db, 'finished')), 'المنتجات التامة أو تحت التشغيل') +
+      fld('سحب الخامات من', select('sourceWh', C.warehouses(db).map(function (w) { return [w.id, w.name]; }), pr ? (pr.sourceWh || C.defaultWhId(db)) : C.defaultWhId(db)), 'لو الصنف ليه مخزن محدد بياخده منه') +
+      '</div>' +
       '<div id="prodPreview"></div>' +
       fld('ملاحظات', input('note', pr ? pr.note : '')) +
       '<div class="err" id="prErr"></div>';
@@ -1818,6 +1867,7 @@
         var obj = pr ? Object.assign({}, pr) : { id: C.uid('prd') };
         obj.recipeId = f.recipeId; obj.qty = C.num(f.qty); obj.date = f.date;
         obj.wastePct = f.wastePct === '' ? '' : C.num(f.wastePct);
+        obj.wh = f.wh; obj.sourceWh = f.sourceWh;
         obj.note = f.note;
         var res = C.saveProduction(db, obj);
         if (res.error) { $('#prErr', root).textContent = res.error; return false; }
@@ -1865,10 +1915,13 @@
       return '<tr><td class="wrap">' + esc(n.name) + '</td><td class="num">' + esc(C.qtyLabel(it, n.need)) + '</td><td class="num">' + money(n.line) + '</td></tr>';
     }).join('');
     var body = '<div style="margin-bottom:8px"><b>' + esc(rec.name || '') + '</b> • ' + C.fmtDate(pr.date) +
-      '<div style="font-size:13px;color:var(--muted)">المنتج: ' + esc(p.name || '') + ' — ' + C.qty(pr.qty) + ' ' + esc(C.unitLabel(p.unit)) + '</div></div>' +
+      '<div style="font-size:13px;color:var(--muted)">المنتج: ' + esc(p.name || '') + ' — ' + C.qty(pr.qty) + ' ' + esc(C.unitLabel(p.unit)) + '</div>' +
+      '<div style="font-size:13px;color:var(--muted)">المخزن: ' + esc(C.whName(db, pr.wh)) +
+      (pr.status === 'wip' ? ' • <b style="color:var(--red)">تحت التشغيل</b>' : ' • تم') + '</div></div>' +
       '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>المكوّن</th><th class="num">المستهلك</th><th class="num">التكلفة</th></tr></thead><tbody>' + rows + '</tbody>' +
       '<tfoot><tr><td>الإجمالي</td><td class="num">' + money(pr.totalCost) + '</td><td class="num">' + money(pr.unitCost) + ' / وحدة</td></tr></tfoot></table></div>' +
       '<div class="btn-row" style="margin-top:12px"><button class="btn primary" data-print>طباعة أمر التصنيع</button>' +
+      (pr.status === 'wip' ? '<button class="btn gold" data-finish>استلام ونقل للمنتجات التامة</button>' : '') +
       '<button class="btn danger" data-del>حذف الأمر</button></div>';
     openModal('أمر تصنيع ' + pr.no, body, {
       actions: false,
@@ -1889,6 +1942,158 @@
           if (e.target.hasAttribute('data-del')) {
             confirmBox('حذف أمر التصنيع ' + esc(pr.no) + '؟ هيرجع المكونات للمخزون ويشيل قيده.', function () {
               C.deleteProduction(db, pr.id); save(); toast('اتحذف الأمر');
+            });
+          }
+        });
+      }
+    });
+  }
+
+  /* ============================================================
+     12) المخازن والتحويل بينها
+     ============================================================ */
+  function renderWarehouses(main) {
+    var db = App.db;
+    var whs = C.warehouses(db);
+    var transfers = (db.transfers || []).slice().sort(function (a, b) { return (b.date + b.no).localeCompare(a.date + a.no); });
+    var total = C.stockValue(db);
+    var html = pageTitle('المخازن', 'قيمة المخزون كلها ' + money(total) + ' ' + cur(),
+      '<button class="btn gold" id="newWh">+ مخزن</button>');
+    html += '<div class="kpis">' + whs.map(function (w) {
+      var v = C.whValue(db, w.id);
+      var items = db.items.filter(function (i) { return Math.abs(C.stockOf(db, i.id, w.id)) > 0.0001; }).length;
+      return '<div class="kpi" data-wh="' + w.id + '" style="cursor:pointer"><div class="k">' + esc(w.name) + (w.isDefault ? ' ★' : '') + '</div>' +
+        '<div class="v">' + money(v) + ' ' + cur() + '</div><small>' + items + ' صنف</small></div>';
+    }).join('') + '</div>';
+    html += '<div class="card"><div class="card-h"><h2>حركة جديدة</h2></div><div class="card-b"><div class="btn-row">' +
+      '<button class="btn gold" id="newTransfer">تحويل بين المخازن</button>' +
+      '<button class="btn" id="whGoItems">أرصدة الأصناف</button>' +
+      '</div></div></div>';
+    html += '<div class="card"><div class="card-h"><h2>التحويلات</h2></div><div class="card-b tight">' +
+      (transfers.length ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>رقم</th><th>التاريخ</th><th>من</th><th>إلى</th><th class="num">أصناف</th></tr></thead><tbody>' +
+        transfers.map(function (t) {
+          return '<tr data-tr="' + t.id + '"><td>' + esc(t.no) + '</td><td>' + C.fmtDate(t.date) + '</td>' +
+            '<td class="wrap">' + esc(C.whName(db, t.fromWh)) + '</td><td class="wrap">' + esc(C.whName(db, t.toWh)) + '</td>' +
+            '<td class="num">' + (t.items || []).length + '</td></tr>';
+        }).join('') + '</tbody></table></div>' : '<div class="empty">مفيش تحويلات</div>') + '</div></div>';
+    html += Excel.bar('warehouses');
+    main.innerHTML = html;
+    main.addEventListener('click', function (e) {
+      var w = e.target.closest('[data-wh]');
+      if (w) { openWarehouse(w.getAttribute('data-wh')); return; }
+      var t = e.target.closest('[data-tr]');
+      if (t) viewTransfer(t.getAttribute('data-tr'));
+    });
+    $('#newWh').onclick = function () { openWarehouse(null); };
+    $('#newTransfer').onclick = function () { openTransfer(null); };
+    $('#whGoItems').onclick = function () { go('#/items'); };
+  }
+
+  function openWarehouse(id) {
+    var db = App.db, w = id ? C.whById(db, id) : null;
+    var body = fld('اسم المخزن', input('name', w ? w.name : '', { ph: 'مثال: مخزن الزيوت' })) +
+      fld('النوع', select('kind', Object.keys(C.WH_KINDS).map(function (k) { return [k, C.WH_KINDS[k]]; }), w ? w.kind : 'main')) +
+      '<div class="hint">المخزن الرئيسي هو الافتراضي لأي حركة من غير مخزن محدد.</div>';
+    openModal(w ? 'تعديل مخزن' : 'مخزن جديد', body, {
+      onSave: function (root) {
+        var f = readForm(root);
+        if (!f.name) { toast('اكتب اسم المخزن', true); return false; }
+        var obj = w || { id: C.uid('wh'), updatedAt: 1 };
+        obj.name = f.name; obj.kind = f.kind; obj.updatedAt = Date.now();
+        if (!w) db.warehouses.push(obj);
+        save(); toast('اتحفظ المخزن');
+      },
+      after: function (root) {
+        if (w && C.warehouses(db).length > 1) {
+          var b = document.createElement('button');
+          b.className = 'btn danger block'; b.textContent = 'حذف المخزن'; b.style.marginTop = '8px';
+          b.onclick = function () {
+            var has = db.moves.some(function (m) { return m.wh === w.id && Math.abs(C.num(m.qty)) > 0; });
+            confirmBox(has ? 'المخزن فيه حركات — الحذف هيخلي الحركات دي من غير مخزن. متأكد؟' : 'حذف المخزن؟', function () {
+              db.warehouses = db.warehouses.filter(function (x) { return x.id !== w.id; });
+              if (w.isDefault && db.warehouses[0]) db.warehouses[0].isDefault = true;
+              save(); toast('اتحذف');
+            });
+          };
+          root.querySelector('.sheet-b').appendChild(b);
+          var def = document.createElement('button');
+          def.className = 'btn block'; def.textContent = 'خليه المخزن الافتراضي'; def.style.marginTop = '8px';
+          def.onclick = function () {
+            db.warehouses.forEach(function (x) { x.isDefault = (x.id === w.id); });
+            save(); toast('بقى الافتراضي');
+          };
+          root.querySelector('.sheet-b').appendChild(def);
+        }
+      }
+    });
+  }
+
+  function openTransfer(id) {
+    var db = App.db;
+    var tr = id ? (db.transfers || []).find(function (x) { return x.id === id; }) : null;
+    var whs = C.warehouses(db);
+    var whOpts = whs.map(function (w) { return [w.id, w.name]; });
+    var itemOpts = [['', '— صنف —']].concat(db.items.slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'ar'); })
+      .map(function (i) { return [i.id, i.name + ' (' + C.unitLabel(i.unit) + ')']; }));
+    var body = '<div class="grid2">' +
+      fld('من مخزن', select('fromWh', whOpts, tr ? tr.fromWh : C.defaultWhId(db))) +
+      fld('إلى مخزن', select('toWh', whOpts, tr ? tr.toWh : C.whOfKind(db, 'finished'))) +
+      '</div>' +
+      fld('التاريخ', dateInput('date', tr ? tr.date : today())) +
+      '<div class="field"><label>الأصناف</label><div class="lines" id="tLines"></div>' +
+      '<button class="btn sm" id="addTLine" style="margin-top:8px">+ صنف</button></div>' +
+      fld('ملاحظات', input('note', tr ? tr.note : '')) +
+      '<div class="err" id="tErr"></div>';
+    openModal(tr ? 'تحويل ' + tr.no : 'تحويل بين المخازن', body, {
+      onSave: function (root) {
+        var f = readForm(root);
+        var items = $$('.trow', root).map(function (row) {
+          var it = C.itemById(db, $('.tItem', row).value);
+          return { itemId: it ? it.id : '', qty: C.toItemQty(it || {}, C.num($('.tQty', row).value), it ? it.unit : 'pc') };
+        }).filter(function (l) { return l.itemId && l.qty; });
+        var obj = tr ? Object.assign({}, tr) : { id: C.uid('trn') };
+        obj.fromWh = f.fromWh; obj.toWh = f.toWh; obj.date = f.date; obj.items = items; obj.note = f.note;
+        var res = C.saveTransfer(db, obj);
+        if (res.error) { $('#tErr', root).textContent = res.error; return false; }
+        save(); toast('اتعمل التحويل ' + res.transfer.no);
+      },
+      after: function (root) {
+        var box = $('#tLines', root);
+        function add(line) {
+          var row = document.createElement('div');
+          row.className = 'line-row trow';
+          row.style.gridTemplateColumns = '1fr 90px 26px';
+          row.innerHTML = select('tItem', itemOpts, line ? line.itemId : '') +
+            '<input class="tQty num-in" inputmode="decimal" value="' + (line ? C.qty(line.qty) : '1') + '">' +
+            '<button class="del" type="button">×</button>';
+          box.appendChild(row);
+          $('.del', row).onclick = function () { row.remove(); };
+        }
+        $('#addTLine', root).onclick = function () { add(null); };
+        if (tr && tr.items) tr.items.forEach(add); else add(null);
+      }
+    });
+  }
+
+  function viewTransfer(id) {
+    var db = App.db;
+    var t = (db.transfers || []).find(function (x) { return x.id === id; });
+    if (!t) return;
+    var rows = (t.items || []).map(function (l) {
+      var it = C.itemById(db, l.itemId) || {};
+      return '<tr><td class="wrap">' + esc(it.name || '') + '</td><td class="num">' + C.qtyLabel(it, l.qty) + '</td></tr>';
+    }).join('');
+    var body = '<div style="margin-bottom:8px">' + C.fmtDate(t.date) + ' • من <b>' + esc(C.whName(db, t.fromWh)) + '</b> إلى <b>' + esc(C.whName(db, t.toWh)) + '</b></div>' +
+      '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الصنف</th><th class="num">الكمية</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      (t.note ? '<div class="hint">' + esc(t.note) + '</div>' : '') +
+      '<div class="btn-row" style="margin-top:10px"><button class="btn danger" data-del>حذف التحويل</button></div>';
+    openModal('تحويل ' + t.no, body, {
+      actions: false,
+      after: function (root) {
+        root.addEventListener('click', function (e) {
+          if (e.target.hasAttribute('data-del')) {
+            confirmBox('حذف التحويل ' + esc(t.no) + '؟ الأصناف هترجع لمخزنها.', function () {
+              C.deleteTransfer(db, t.id); save(); toast('اتحذف');
             });
           }
         });

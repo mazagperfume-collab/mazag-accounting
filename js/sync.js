@@ -5,7 +5,7 @@
 (function (root) {
   'use strict';
 
-  var COLLS = ['accounts', 'entries', 'invoices', 'items', 'moves', 'parties', 'payments', 'cash', 'recipes', 'productions', 'settings'];
+  var COLLS = ['accounts', 'entries', 'invoices', 'items', 'moves', 'parties', 'payments', 'cash', 'recipes', 'productions', 'warehouses', 'transfers', 'settings'];
   var state = { busy: false, msg: 'محلي', last: 0, error: '' };
   var listeners = [];
 

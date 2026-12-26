@@ -126,7 +126,7 @@
       version: 1,
       accounts: [], entries: [], invoices: [], items: [], moves: [],
       parties: [], payments: [], cash: [], recipes: [], productions: [],
-      settings: {}, counters: {}
+      warehouses: [], transfers: [], settings: {}, counters: {}
     };
     CHART.forEach(function (c) {
       db.accounts.push({
@@ -138,6 +138,7 @@
       { id: 'c_cash', name: 'الخزينة', kind: 'cash', account: ACC.CASH, opening: 0, updatedAt: 1 },
       { id: 'c_bank', name: 'البنك', kind: 'bank', account: ACC.BANK, opening: 0, updatedAt: 1 }
     ];
+    db.warehouses = defaultWarehouses();
     db.settings = {
       id: 'settings', company: 'مزاج للبرفان', phone: '', address: '', taxNo: '',
       currency: 'ج.م', vatRate: 14, updatedAt: 1
@@ -210,6 +211,56 @@
     db.entries = db.entries.filter(function (e) {
       return !(e.source && e.source.type === sourceType && e.source.id === sourceId);
     });
+  }
+
+
+  /* ---------- تحويل بين المخازن ---------- */
+  function saveTransfer(db, tr) {
+    tr.id = tr.id || uid('trn');
+    tr.no = tr.no || nextNo(db, 'transfer', 'TR');
+    tr.date = tr.date || todayISO();
+    if (!tr.fromWh || !tr.toWh) return { error: 'اختر المخزن اللي منه واللي له' };
+    if (tr.fromWh === tr.toWh) return { error: 'المخزن نفسه — اختر مخزنين مختلفين' };
+    var items = (tr.items || []).filter(function (l) { return l.itemId && num(l.qty) > 0; });
+    if (!items.length) return { error: 'ضيف صنف وكمية' };
+    var shorts = items.filter(function (l) { return stockOf(db, l.itemId, tr.fromWh) < num(l.qty); });
+    if (shorts.length) {
+      return {
+        error: 'الرصيد مش كافي في ' + whName(db, tr.fromWh) + ': ' + shorts.map(function (l) {
+          var it = itemById(db, l.itemId) || {};
+          return (it.name || '') + ' (المتاح ' + qty(stockOf(db, l.itemId, tr.fromWh)) + ' ' + unitLabel(it.unit) + ')';
+        }).join(' — ')
+      };
+    }
+    db.moves = db.moves.filter(function (m) { return m.source !== tr.id; });
+    items.forEach(function (l) {
+      var it = itemById(db, l.itemId) || {};
+      addMove(db, { date: tr.date, itemId: l.itemId, qty: -num(l.qty), cost: num(it.cost), wh: tr.fromWh, type: 'transfer_out', ref: tr.no, source: tr.id, note: tr.note || 'تحويل' });
+      addMove(db, { date: tr.date, itemId: l.itemId, qty: num(l.qty), cost: num(it.cost), wh: tr.toWh, type: 'transfer_in', ref: tr.no, source: tr.id, note: tr.note || 'تحويل' });
+    });
+    tr.items = items;
+    tr.updatedAt = Date.now();
+    var idx = (db.transfers || []).findIndex(function (x) { return x.id === tr.id; });
+    db.transfers = db.transfers || [];
+    if (idx >= 0) db.transfers[idx] = tr; else db.transfers.push(tr);
+    return { transfer: tr };
+  }
+  function deleteTransfer(db, id) {
+    db.moves = (db.moves || []).filter(function (m) { return m.source !== id; });
+    db.transfers = (db.transfers || []).filter(function (t) { return t.id !== id; });
+  }
+  function finishProduction(db, id, toWh) {
+    var pr = (db.productions || []).filter(function (x) { return x.id === id; })[0];
+    if (!pr) return { error: 'الأمر مش موجود' };
+    if (pr.status !== 'wip') return { error: 'الأمر خلص بالفعل' };
+    var target = toWh || whOfKind(db, 'finished');
+    addMove(db, { date: todayISO(), itemId: pr.productId, qty: num(pr.qty), cost: num(pr.unitCost), wh: target, type: 'transfer_in', ref: pr.no, source: pr.id + '_fin', note: 'استلام من تحت التشغيل' });
+    addMove(db, { date: todayISO(), itemId: pr.productId, qty: -num(pr.qty), cost: num(pr.unitCost), wh: pr.wh, type: 'transfer_out', ref: pr.no, source: pr.id + '_fin', note: 'استلام من تحت التشغيل' });
+    pr.status = 'done';
+    pr.doneWh = target;
+    pr.doneAt = todayISO();
+    pr.updatedAt = Date.now();
+    return { production: pr };
   }
 
   /* ---------- الأرصدة ---------- */
@@ -357,17 +408,58 @@
   }
 
   /* ---------- المخزون ---------- */
-  function stockOf(db, itemId) {
+  function defaultWarehouses() {
+    return [
+      { id: 'wh_main', name: 'المخزن الرئيسي', kind: 'main', isDefault: true, updatedAt: 1 },
+      { id: 'wh_oil', name: 'مخزن الزيوت', kind: 'oil', updatedAt: 1 },
+      { id: 'wh_alcohol', name: 'مخزن الكحول', kind: 'alcohol', updatedAt: 1 },
+      { id: 'wh_bottles', name: 'مخزن الزجاجات', kind: 'bottles', updatedAt: 1 },
+      { id: 'wh_finished', name: 'مخزن المنتجات التامة', kind: 'finished', updatedAt: 1 },
+      { id: 'wh_wip', name: 'مخزن تحت التشغيل', kind: 'wip', updatedAt: 1 }
+    ];
+  }
+  var WH_KINDS = { main: 'رئيسي', oil: 'زيوت', alcohol: 'كحول', bottles: 'زجاجات', finished: 'منتجات تامة', wip: 'تحت التشغيل' };
+  function warehouses(db) { return (db.warehouses && db.warehouses.length) ? db.warehouses : defaultWarehouses(); }
+  function whById(db, id) { return warehouses(db).filter(function (w) { return w.id === id; })[0] || null; }
+  function defaultWhId(db) {
+    var ws = warehouses(db);
+    var d = ws.filter(function (w) { return w.isDefault; })[0] || ws[0];
+    return d ? d.id : 'wh_main';
+  }
+  function whName(db, id) { var w = whById(db, id); return w ? w.name : ''; }
+  function whOfKind(db, kind) {
+    var w = warehouses(db).filter(function (x) { return x.kind === kind; })[0];
+    return w ? w.id : defaultWhId(db);
+  }
+  function stockOf(db, itemId, whId) {
     var q = 0;
-    db.moves.forEach(function (m) { if (m.itemId === itemId) q += num(m.qty); });
+    db.moves.forEach(function (m) {
+      if (m.itemId !== itemId) return;
+      if (whId && (m.wh || defaultWhId(db)) !== whId) return;
+      q += num(m.qty);
+    });
     return Math.round(q * 1000) / 1000;
   }
-  function stockValue(db) {
-    return r2(db.items.reduce(function (s, it) { return s + stockOf(db, it.id) * num(it.cost); }, 0));
+  function stockByWh(db, itemId) {
+    var out = {};
+    warehouses(db).forEach(function (w) { out[w.id] = 0; });
+    db.moves.forEach(function (m) {
+      if (m.itemId !== itemId) return;
+      var w = m.wh || defaultWhId(db);
+      out[w] = Math.round(((out[w] || 0) + num(m.qty)) * 1000) / 1000;
+    });
+    return out;
+  }
+  function stockValue(db, whId) {
+    return r2(db.items.reduce(function (s, it) { return s + stockOf(db, it.id, whId) * num(it.cost); }, 0));
+  }
+  function whValue(db, whId) {
+    return r2(db.items.reduce(function (s, it) { return s + Math.max(stockOf(db, it.id, whId), 0) * num(it.cost); }, 0));
   }
   function itemById(db, id) { return db.items.find(function (i) { return i.id === id; }) || null; }
   function addMove(db, mv) {
     mv.id = mv.id || uid('mv');
+    if (!mv.wh) mv.wh = defaultWhId(db);
     mv.qty = Math.round(num(mv.qty) * 1000) / 1000;
     mv.cost = r2(mv.cost);
     mv.updatedAt = Date.now();
@@ -425,6 +517,7 @@
     inv.id = inv.id || uid('inv');
     inv.no = inv.no || nextNo(db, inv.type, inv.type === 'sale' ? 'S' : inv.type === 'purchase' ? 'P' : inv.type === 'sale_return' ? 'SR' : 'PR');
     inv.date = inv.date || todayISO();
+    inv.wh = inv.wh || defaultWhId(db);
     inv.updatedAt = Date.now();
     inv.totals = t;
 
@@ -450,6 +543,7 @@
       }
       addMove(db, {
         date: inv.date, itemId: l.itemId, qty: r2(num(l.qty) * direction), cost: cost,
+        wh: l.wh || inv.wh || defaultWhId(db),
         type: isSale ? (sign > 0 ? 'sale' : 'sale_return') : (sign > 0 ? 'purchase' : 'purchase_return'),
         ref: inv.no, source: inv.id, note: l.name || ''
       });
@@ -691,10 +785,11 @@
     return rc.rows.map(function (r) {
       var it = itemById(db, r.itemId) || {};
       var need = Math.round(r.qty * factor * w * 1000) / 1000;
+      var have = stockOf(db, r.itemId, it.wh || null);
       return {
-        itemId: r.itemId, name: r.name, unit: it.unit, need: need,
-        have: stockOf(db, r.itemId), cost: r.cost, line: r2(need * r.cost),
-        short: Math.max(0, Math.round((need - stockOf(db, r.itemId)) * 1000) / 1000)
+        itemId: r.itemId, name: r.name, unit: it.unit, need: need, wh: it.wh || null,
+        have: have, cost: r.cost, line: r2(need * r.cost),
+        short: Math.max(0, Math.round((need - have) * 1000) / 1000)
       };
     });
   }
@@ -740,10 +835,12 @@
 
     var lines = [];
     var credits = {};
+    var srcWh = prod.sourceWh || defaultWhId(db);
     chk.needs.forEach(function (n) {
       var it = itemById(db, n.itemId) || {};
       addMove(db, {
         date: prod.date, itemId: n.itemId, qty: -n.need, cost: n.cost,
+        wh: it.wh || srcWh,
         type: 'production_out', ref: prod.no, source: prod.id, note: 'تصنيع ' + recipe.name
       });
       var acc = STOCK_ACC[it.cat || 'other'] || STOCK_ACC.other;
@@ -752,8 +849,11 @@
 
     var before = stockOf(db, product.id);
     var newCost = r2((Math.max(before, 0) * num(product.cost) + outQty * chk.unitCost) / (Math.max(before, 0) + outQty));
+    prod.wh = prod.wh || whOfKind(db, 'finished');
+    prod.status = prod.wh === whOfKind(db, 'wip') ? 'wip' : 'done';
     addMove(db, {
       date: prod.date, itemId: product.id, qty: outQty, cost: chk.unitCost,
+      wh: prod.wh,
       type: 'production_in', ref: prod.no, source: prod.id, note: 'إنتاج ' + recipe.name
     });
     product.cost = newCost;
@@ -877,6 +977,9 @@
     invoiceTotals: invoiceTotals, saveInvoice: saveInvoice, deleteInvoice: deleteInvoice,
     savePayment: savePayment, deletePayment: deletePayment, vatReport: vatReport,
     toCSV: toCSV, parseCSV: parseCSV, dashboard: dashboard, inPeriod: inPeriod, byDateThenNo: byDateThenNo,
+    defaultWarehouses: defaultWarehouses, warehouses: warehouses, whById: whById, defaultWhId: defaultWhId,
+    whName: whName, whOfKind: whOfKind, stockByWh: stockByWh, whValue: whValue, WH_KINDS: WH_KINDS,
+    saveTransfer: saveTransfer, deleteTransfer: deleteTransfer, finishProduction: finishProduction,
     UNITS: UNITS, unitCode: unitCode, unitLabel: unitLabel, unitFamily: unitFamily, unitFactor: unitFactor,
     unitsOf: unitsOf, toItemQty: toItemQty, toItemPrice: toItemPrice, qtyLabel: qtyLabel,
     recipeById: recipeById, recipeCost: recipeCost, productionNeeds: productionNeeds,
