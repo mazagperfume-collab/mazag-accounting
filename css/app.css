@@ -109,6 +109,7 @@ table.tbl td.wrap { white-space: normal; }
 .pill.purchase { background: #e7eef7; color: var(--blue); }
 .pill.ret { background: #fdeceb; color: var(--red); }
 .pill.gray { background: #f0ede5; color: var(--ink-2); }
+.pill.red { background: #fdeceb; color: var(--red); }
 
 /* نماذج */
 .field { margin-bottom: 10px; }

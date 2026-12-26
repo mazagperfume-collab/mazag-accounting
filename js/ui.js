@@ -1619,13 +1619,15 @@
         }).join('') + '</tbody></table></div>' : '<div class="empty">مفيش تركيبات لسه — اضغط «+ تركيبة» وحدد مكونات المنتج</div>') + '</div></div>';
     } else {
       html += '<div class="card"><div class="card-b tight">' + (prods.length ?
-        '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>رقم</th><th>التاريخ</th><th>التركيبة</th><th class="num">الكمية</th><th class="num">تكلفة الوحدة</th><th class="num hide-sm">الإجمالي</th></tr></thead><tbody>' +
+        '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>رقم</th><th>التاريخ</th><th>التركيبة</th><th class="num">الكمية</th><th>الحالة</th><th class="num hide-sm">تكلفة الوحدة</th><th class="num hide-sm">الإجمالي</th></tr></thead><tbody>' +
         prods.map(function (pr) {
           var r = C.recipeById(db, pr.recipeId) || {};
           var p = C.itemById(db, r.productId) || {};
+          var wip = pr.status === 'wip';
           return '<tr data-prod="' + pr.id + '"><td>' + esc(pr.no) + '</td><td>' + C.fmtDate(pr.date) + '</td>' +
             '<td class="wrap">' + esc(r.name || '—') + '</td><td class="num">' + C.qty(pr.qty) + ' ' + esc(C.unitLabel(p.unit)) + '</td>' +
-            '<td class="num">' + money(pr.unitCost) + '</td><td class="num hide-sm">' + money(pr.totalCost) + '</td></tr>';
+            '<td><span class="pill ' + (wip ? 'red' : 'gray') + '">' + (wip ? 'تحت التشغيل' : 'تم') + '</span></td>' +
+            '<td class="num hide-sm">' + money(pr.unitCost) + '</td><td class="num hide-sm">' + money(pr.totalCost) + '</td></tr>';
         }).join('') + '</tbody></table></div>' : '<div class="empty">مفيش أوامر تصنيع</div>') + '</div></div>';
     }
     main.innerHTML = html;
