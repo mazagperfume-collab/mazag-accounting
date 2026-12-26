@@ -334,8 +334,14 @@
         var no = cell(r, hh, ['رقم الفاتورة', 'الفاتورة']);
         var type = INV_EN[cell(r, hh, ['النوع'])] || 'sale';
         var partyName = cell(r, hh, ['الطرف', 'العميل', 'المورد']);
+        if (!partyName) { n.errors.push('فاتورة ' + no + ': من غير طرف'); return; }
         var party = db().parties.filter(function (x) { return x.name === partyName; })[0];
-        if (!party) { n.errors.push('طرف مش موجود: ' + partyName); return; }
+        if (!party) {
+          party = { id: C.uid('pt'), name: partyName, type: (type === 'sale' || type === 'sale_return') ? 'customer' : 'supplier', updatedAt: Date.now() };
+          db().parties.push(party);
+          n.notes = n.notes || [];
+          n.notes.push('طرف جديد: ' + partyName);
+        }
         var items = byNo[no];
         if (!items || !items.length) { n.errors.push('فاتورة ' + no + ' من غير بنود'); return; }
         var existing = db().invoices.filter(function (x) { return x.no === no; })[0];
@@ -543,6 +549,7 @@
       var n = s.importFn(wb);
       save();
       var msg = 'اتضاف ' + (n.added || 0) + ' واتحدّث ' + (n.updated || 0);
+      if (n.notes && n.notes.length) msg += ' • ' + n.notes.slice(0, 2).join(' • ');
       if (n.errors && n.errors.length) {
         window.App.toast(msg + ' — ' + n.errors.length + ' مشكلة: ' + n.errors.slice(0, 2).join(' | '), true);
       } else window.App.toast(msg);
