@@ -254,8 +254,11 @@
     if (!pr) return { error: 'الأمر مش موجود' };
     if (pr.status !== 'wip') return { error: 'الأمر خلص بالفعل' };
     var target = toWh || whOfKind(db, 'finished');
-    addMove(db, { date: todayISO(), itemId: pr.productId, qty: num(pr.qty), cost: num(pr.unitCost), wh: target, type: 'transfer_in', ref: pr.no, source: pr.id + '_fin', note: 'استلام من تحت التشغيل' });
-    addMove(db, { date: todayISO(), itemId: pr.productId, qty: -num(pr.qty), cost: num(pr.unitCost), wh: pr.wh, type: 'transfer_out', ref: pr.no, source: pr.id + '_fin', note: 'استلام من تحت التشغيل' });
+    var itemId = pr.productId || ((recipeById(db, pr.recipeId) || {}).productId);
+    if (!itemId) return { error: 'المنتج النهائي مش معروف للأمر ده' };
+    if ((pr.wh || '') === (target || '')) return { error: 'الأمر بالفعل في المخزن النهائي' };
+    addMove(db, { date: todayISO(), itemId: itemId, qty: num(pr.qty), cost: num(pr.unitCost), wh: target, type: 'transfer_in', ref: pr.no, source: pr.id + '_fin', note: 'استلام من تحت التشغيل' });
+    addMove(db, { date: todayISO(), itemId: itemId, qty: -num(pr.qty), cost: num(pr.unitCost), wh: pr.wh, type: 'transfer_out', ref: pr.no, source: pr.id + '_fin', note: 'استلام من تحت التشغيل' });
     pr.status = 'done';
     pr.doneWh = target;
     pr.doneAt = todayISO();
@@ -541,9 +544,12 @@
         var curQ = stockOf(db, it.id);
         it.cost = weightedCostRaw(curQ, num(it.cost), num(l.qty), cost);
       }
+      var lineWh = l.wh || inv.wh || defaultWhId(db);
+      // لو الفاتورة بتخرج صنف من مخزن مفيهوش رصيد كفاية، نسحبه من مخزن الصنف الأساسي بدل ما الرصيد يبقى سالب
+      if (direction < 0 && it.wh && lineWh !== it.wh && stockOf(db, it.id, lineWh) < num(l.qty)) lineWh = it.wh;
       addMove(db, {
         date: inv.date, itemId: l.itemId, qty: r2(num(l.qty) * direction), cost: cost,
-        wh: l.wh || inv.wh || defaultWhId(db),
+        wh: lineWh,
         type: isSale ? (sign > 0 ? 'sale' : 'sale_return') : (sign > 0 ? 'purchase' : 'purchase_return'),
         ref: inv.no, source: inv.id, note: l.name || ''
       });
@@ -828,6 +834,7 @@
     prod.wastePct = waste;
     prod.totalCost = chk.totalCost;
     prod.unitCost = chk.unitCost;
+    prod.productId = product.id;
 
     // إزالة أي أثر قديم لنفس الأمر
     removeEntriesBySource(db, 'production', prod.id);

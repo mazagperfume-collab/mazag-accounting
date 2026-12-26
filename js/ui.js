@@ -1098,11 +1098,6 @@
         root.addEventListener('click', function (e) {
           if (e.target.hasAttribute('data-print')) printHTML(invoicePrintHTML(inv));
           if (e.target.hasAttribute('data-edit')) { root.remove(); openInvoice(inv.id); }
-          if (e.target.hasAttribute('data-finish')) {
-            var res = C.finishProduction(db, pr.id);
-            if (res.error) toast(res.error, true);
-            else { save(); toast('اتنقل للمخزن النهائي'); }
-          }
           if (e.target.hasAttribute('data-del')) {
             confirmBox('حذف الفاتورة ' + esc(inv.no) + '؟ هيتشال قيدها وحركة المخزون.', function () {
               C.deleteInvoice(db, inv.id); save(); toast('اتحذفت الفاتورة');
@@ -1923,7 +1918,7 @@
       '<div class="btn-row" style="margin-top:12px"><button class="btn primary" data-print>طباعة أمر التصنيع</button>' +
       (pr.status === 'wip' ? '<button class="btn gold" data-finish>استلام ونقل للمنتجات التامة</button>' : '') +
       '<button class="btn danger" data-del>حذف الأمر</button></div>';
-    openModal('أمر تصنيع ' + pr.no, body, {
+    var prodModal = openModal('أمر تصنيع ' + pr.no, body, {
       actions: false,
       after: function (root) {
         root.addEventListener('click', function (e) {
@@ -1938,6 +1933,14 @@
               '</tbody><tfoot><tr><th colspan="3">إجمالي تكلفة الدفعة</th><th class="num">' + money(pr.totalCost) + '</th></tr>' +
               '<tr><th colspan="3">تكلفة الوحدة</th><th class="num">' + money(pr.unitCost) + '</th></tr></tfoot></table>' +
               '<div class="sign"><span>أمين المخزن: ................</span><span>المسؤول: ................</span></div>');
+          }
+          if (e.target.hasAttribute('data-finish')) {
+            confirmBox('استلام ' + C.qty(pr.qty) + ' من ' + esc(C.whName(db, pr.wh)) + ' ونقلهم لمخزن المنتجات التامة؟', function () {
+              var res = C.finishProduction(db, pr.id);
+              if (res.error) { toast(res.error, true); return; }
+              save(); toast('اتنقلوا لمخزن المنتجات التامة');
+              prodModal.close(); go('manufacturing'); App.render && App.render();
+            });
           }
           if (e.target.hasAttribute('data-del')) {
             confirmBox('حذف أمر التصنيع ' + esc(pr.no) + '؟ هيرجع المكونات للمخزون ويشيل قيده.', function () {
