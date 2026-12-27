@@ -342,7 +342,7 @@
       .sort(function (a, b) { return (b.date + b.no).localeCompare(a.date + a.no); });
     var tabs = ['sale', 'purchase', 'sale_return', 'purchase_return', 'all'];
     var html = pageTitle('الفواتير', list.length + ' فاتورة', '<button class="btn gold" id="newInv">+ فاتورة</button>');
-    html += Excel.bar('invoices');
+    html += Excel.bar(invTab === 'all' ? 'invoices' : 'inv_' + invTab);
     html += '<div class="tabs">' + tabs.map(function (t) {
       return '<button data-tab="' + t + '"' + (invTab === t ? ' class="active"' : '') + '>' + (t === 'all' ? 'الكل' : C.INV_TYPES[t].label) + '</button>';
     }).join('') + '</div>';
@@ -1359,7 +1359,9 @@
       '<div class="hint" style="margin-top:6px">خد نسخة كل فترة — لو الموبايل ضاع، النسخة دي ترجعلك كل حاجة.</div></div></div>';
 
     var xlTables = [['items', 'الأصناف'], ['parties', 'العملاء والموردين'], ['accounts', 'دليل الحسابات'],
-      ['invoices', 'الفواتير'], ['journal', 'القيود'], ['payments', 'حركات الخزينة'],
+      ['inv_sale', 'فواتير البيع'], ['inv_purchase', 'فواتير الشراء'],
+      ['inv_sale_return', 'مرتجع البيع'], ['inv_purchase_return', 'مرتجع الشراء'],
+      ['invoices', 'كل الفواتير مع بعض'], ['journal', 'القيود'], ['payments', 'حركات الخزينة'],
       ['recipes', 'التركيبات'], ['productions', 'أوامر التصنيع'], ['warehouses', 'المخازن']];
     html += '<div class="card"><div class="card-h"><h2>Excel: تصدير / نموذج / استيراد</h2></div><div class="card-b">' +
       '<div class="hint" style="margin-bottom:8px">كل شاشة فيها نفس الأزرار فوق الجدول. النموذج ملف جاهز بأسماء الأعمدة وصف مثال — املا الأعمدة وارجع استورده.</div>' +

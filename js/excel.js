@@ -8,6 +8,7 @@
   function X() { return window.XLSX; }
   function ready() { return !!window.XLSX; }
   function db() { return window.App.db; }
+  function esc(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
   function save() { window.App.save(); }
 
   /* ---------- أدوات ---------- */
@@ -284,85 +285,156 @@
     }
   };
 
-  /* 5) الفواتير */
-  SPECS.invoices = {
-    title: 'الفواتير',
-    exportSheets: function () {
-      var head = [['رقم الفاتورة', 'النوع', 'التاريخ', 'الطرف', 'الخصم', 'ملاحظات']];
-      var lines = [['رقم الفاتورة', 'الصنف', 'الكمية', 'الوحدة', 'السعر', 'الضريبة %']];
-      db().invoices.forEach(function (inv) {
-        head.push([inv.no, INV_AR[inv.type] || inv.type, C.fmtDate(inv.date), inv.partyName || '', C.num(inv.discount), inv.notes || '']);
-        inv.items.forEach(function (l) {
-          var it = C.itemById(db(), l.itemId) || {};
-          lines.push([inv.no, it.name || l.name, C.num(l.qty), C.unitLabel(it.unit), C.num(l.price), C.num(l.vat)]);
-        });
-      });
-      return [
-        { name: 'الفواتير', aoa: head, widths: [14, 14, 12, 26, 10, 26] },
-        { name: 'البنود', aoa: lines, widths: [14, 30, 10, 10, 12, 10] }
-      ];
-    },
-    template: function () {
-      return [
-        { name: 'الفواتير', aoa: [
-          ['رقم الفاتورة', 'النوع', 'التاريخ', 'الطرف', 'الخصم', 'ملاحظات'],
-          ['INV-1001', 'فاتورة بيع', '25/12/2026', 'محل عطور النور', 0, '']
-        ], widths: [14, 14, 12, 26, 10, 26] },
-        { name: 'البنود', aoa: [
-          ['رقم الفاتورة', 'الصنف', 'الكمية', 'الوحدة', 'السعر', 'الضريبة %'],
-          ['INV-1001', 'برفان عود رويال 50 مل', 2, 'قطعة', 850, 14]
-        ], widths: [14, 30, 10, 10, 12, 10] }
-      ];
-    },
-    importable: true,
-    importFn: function (wb) {
-      var n = { added: 0, updated: 0, errors: [] };
-      var heads = rowsOf(wb, 0);
-      var hh = mapHeader(heads[0]);
-      var lines = rowsOf(wb, 'البنود');
-      var lh = lines.length ? mapHeader(lines[0]) : {};
-      var byNo = {};
-      lines.slice(1).forEach(function (r) {
-        var no = cell(r, lh, ['رقم الفاتورة', 'الفاتورة']);
-        if (!no) return;
-        var itemName = cell(r, lh, ['الصنف', 'اسم الصنف']);
-        var item = db().items.filter(function (x) { return x.name === itemName || x.code === itemName; })[0];
-        if (!item) { n.errors.push('صنف مش موجود: ' + itemName); return; }
-        var unit = unitOf(cell(r, lh, ['الوحدة']), item.unit);
-        (byNo[no] = byNo[no] || []).push({
-          itemId: item.id, name: item.name,
-          qty: C.toItemQty(item, numv(r, lh, ['الكمية']), unit),
-          price: C.toItemPrice(item, numv(r, lh, ['السعر']), unit),
-          vat: numv(r, lh, ['الضريبة %', 'الضريبة'])
-        });
-      });
-      heads.slice(1).forEach(function (r) {
-        var no = cell(r, hh, ['رقم الفاتورة', 'الفاتورة']);
-        var type = INV_EN[cell(r, hh, ['النوع'])] || 'sale';
-        var partyName = cell(r, hh, ['الطرف', 'العميل', 'المورد']);
-        if (!partyName) { n.errors.push('فاتورة ' + no + ': من غير طرف'); return; }
-        var party = db().parties.filter(function (x) { return x.name === partyName; })[0];
-        if (!party) {
-          party = { id: C.uid('pt'), name: partyName, type: (type === 'sale' || type === 'sale_return') ? 'customer' : 'supplier', updatedAt: Date.now() };
-          db().parties.push(party);
-          n.notes = n.notes || [];
-          n.notes.push('طرف جديد: ' + partyName);
-        }
-        var items = byNo[no];
-        if (!items || !items.length) { n.errors.push('فاتورة ' + no + ' من غير بنود'); return; }
-        var existing = db().invoices.filter(function (x) { return x.no === no; })[0];
-        var obj = existing ? Object.assign({}, existing) : { id: C.uid('inv'), no: no };
-        obj.type = type; obj.date = datev(r, hh, ['التاريخ']);
-        obj.partyId = party.id; obj.partyName = party.name;
-        obj.items = items; obj.discount = numv(r, hh, ['الخصم']);
-        obj.notes = cell(r, hh, ['ملاحظات']);
-        var res = C.saveInvoice(db(), obj);
-        if (res.error) n.errors.push(no + ': ' + res.error);
-        else if (existing) n.updated++; else n.added++;
-      });
-      return n;
+  /* 5) الفواتير — مواصفة لكل نوع على حدة (بيع / شراء / مرتجع بيع / مرتجع شراء) */
+  function invSpec(type) {
+    var label = type ? INV_AR[type] : 'كل الفواتير';
+    var isSale = type === 'sale' || type === 'sale_return';
+    var partyWord = isSale ? 'العميل' : 'المورد';
+    function headCols() {
+      return (type ? [] : ['النوع']).concat(['رقم الفاتورة', 'التاريخ', 'الطرف', 'المخزن', 'الخصم', 'ملاحظات']);
     }
-  };
+    function lineCols() { return ['رقم الفاتورة', 'الصنف', 'الكمية', 'الوحدة', 'السعر', 'الضريبة %']; }
+    function partyOf(inv) {
+      return inv.partyName || (C.partyById ? (C.partyById(db(), inv.partyId) || {}).name : '') || '';
+    }
+    var SAMPLE_NO = { sale: 'S-1001', purchase: 'P-1001', sale_return: 'SR-1001', purchase_return: 'PR-1001' };
+    function sample() {
+      var party = db().parties.filter(function (p) { return p.type === (isSale ? 'customer' : 'supplier'); })[0];
+      var item = db().items[0];
+      return {
+        no: SAMPLE_NO[type] || 'INV-1001',
+        party: party ? party.name : (isSale ? 'محل عطور النور' : 'مورد الزيوت'),
+        item: item ? item.name : 'برفان عود رويال 50 مل',
+        itemUnit: item ? C.unitLabel(item.unit) : 'قطعة',
+        price: item ? C.num(item.cost || item.salePrice || 0) : 850
+      };
+    }
+    return {
+      title: label,
+      type: type || null,
+      exportSheets: function () {
+        var head = [headCols()];
+        var lines = [lineCols()];
+        db().invoices.filter(function (inv) { return !type || inv.type === type; }).forEach(function (inv) {
+          head.push((type ? [] : [INV_AR[inv.type] || inv.type]).concat([inv.no, C.fmtDate(inv.date), partyOf(inv), C.whName(db(), inv.wh), C.num(inv.discount), inv.notes || '']));
+          inv.items.forEach(function (l) {
+            var it = C.itemById(db(), l.itemId) || {};
+            lines.push([inv.no, it.name || l.name, C.num(l.qty), C.unitLabel(it.unit), C.num(l.price), C.num(l.vat)]);
+          });
+        });
+        return [
+          { name: label.slice(0, 31), aoa: head, widths: (type ? [14, 12, 26, 18, 10, 26] : [14, 14, 12, 26, 18, 10, 26]) },
+          { name: 'البنود', aoa: lines, widths: [14, 30, 10, 10, 12, 10] }
+        ];
+      },
+      template: function () {
+        var sm = sample();
+        var head = [headCols()];
+        head.push((type ? [] : [label]).concat([sm.no, '25/12/2026', sm.party, C.whName(db(), C.defaultWhId(db)), 0, '']));
+        var lines = [lineCols(), [sm.no, sm.item, 2, sm.itemUnit, sm.price, 14]];
+        var help = [['إزاي تستخدم الملف ده'], ['']];
+        if (type === 'sale') help = help.concat([
+          ['1) املا صف في شيت «' + label + '» لكل فاتورة، وسطر في شيت «البنود» لكل صنف.'],
+          ['2) رقم الفاتورة لازم يكون واحد في الراس وفي كل بنودها — لو الرقم موجود عندك قبل كده، الفاتورة بتتحدّث مش بتتكرر.'],
+          ['3) التاريخ بصيغة يوم/شهر/سنة (25/12/2026) أو تاريخ إكسيل.'],
+          ['4) المخزن: اسم المخزن اللي البضاعة هتخرج منه (مخزن المنتجات التامة مثلًا). سايبه فاضي = المخزن الرئيسي.'],
+          ['5) فاتورة البيع بتنزّل المخزون وتزوّد مديونية العميل.']
+        ]);
+        else if (type === 'purchase') help = help.concat([
+          ['1) املا صف في شيت «' + label + '» لكل فاتورة، وسطر في شيت «البنود» لكل صنف.'],
+          ['2) رقم الفاتورة لازم يكون واحد في الراس وفي كل بنودها — لو الرقم موجود عندك قبل كده، الفاتورة بتتحدّث مش بتتكرر.'],
+          ['3) التاريخ بصيغة يوم/شهر/سنة (25/12/2026) أو تاريخ إكسيل.'],
+          ['4) المخزن: اسم المخزن اللي البضاعة هتدخل عليه (مخزن الزيوت، الكحول، الزجاجات). سايبه فاضي = المخزن الرئيسي.'],
+          ['5) السعر في البنود هو سعر الشراء — التطبيق بيحدّث متوسط تكلفة الصنف على أساسه.']
+        ]);
+        else if (type === 'sale_return') help = help.concat([
+          ['1) ده مرتجع بيع: بضاعة راجعة من العميل — المخزون بيرجع للمخزن ومديونية العميل بتقل.'],
+          ['2) رقم الفاتورة هنا رقم إشعار المرتجع (مثلًا SR-1001)، مش رقم فاتورة البيع الأصلية.'],
+          ['3) المخزن: المخزن اللي البضاعة هترجع له. سايبه فاضي = المخزن الرئيسي.'],
+          ['4) السعر هو سعر البيع اللي هيتخصم للعميل.']
+        ]);
+        else if (type === 'purchase_return') help = help.concat([
+          ['1) ده مرتجع شراء: بضاعة راجعة للمورد — المخزون بيخرج من المخزن ومديونية المورد بتقل.'],
+          ['2) رقم الفاتورة هنا رقم إشعار المرتجع (مثلًا PR-1001)، مش رقم فاتورة الشراء الأصلية.'],
+          ['3) المخزن: المخزن اللي البضاعة هتخرج منه. سايبه فاضي = المخزن الرئيسي.'],
+          ['4) لو الكمية أكبر من رصيد المخزن، التطبيق بيسحب من مخزن الصنف الأساسي.']
+        ]);
+        else help = help.concat([['الملف ده فيه كل أنواع الفواتير مع بعض — عمود «النوع» هو اللي بيحدد نوع كل فاتورة.']]);
+        return [
+          { name: label.slice(0, 31), aoa: head, widths: (type ? [14, 12, 26, 18, 10, 26] : [14, 14, 12, 26, 18, 10, 26]) },
+          { name: 'البنود', aoa: lines, widths: [14, 30, 10, 10, 12, 10] },
+          { name: 'تعليمات', aoa: help, widths: [90] }
+        ];
+      },
+      importable: true,
+      importFn: function (wb) {
+        var n = { added: 0, updated: 0, errors: [], notes: [] };
+        var heads = rowsOf(wb, 0);
+        if (!heads.length) { n.errors.push('الملف فاضي'); return n; }
+        var hh = mapHeader(heads[0]);
+        var lines = rowsOf(wb, 'البنود');
+        var lh = lines.length ? mapHeader(lines[0]) : {};
+        var byNo = {};
+        lines.slice(1).forEach(function (r) {
+          var no = cell(r, lh, ['رقم الفاتورة', 'الفاتورة', 'رقم الإشعار']);
+          if (!no) return;
+          var itemName = cell(r, lh, ['الصنف', 'اسم الصنف']);
+          var item = db().items.filter(function (x) { return x.name === itemName || x.code === itemName; })[0];
+          if (!item) { n.errors.push('صنف مش موجود: ' + itemName); return; }
+          var unit = unitOf(cell(r, lh, ['الوحدة']), item.unit);
+          (byNo[no] = byNo[no] || []).push({
+            itemId: item.id, name: item.name,
+            qty: C.toItemQty(item, numv(r, lh, ['الكمية']), unit),
+            price: C.toItemPrice(item, numv(r, lh, ['السعر']), unit),
+            vat: numv(r, lh, ['الضريبة %', 'الضريبة'])
+          });
+        });
+        heads.slice(1).forEach(function (r) {
+          var no = cell(r, hh, ['رقم الفاتورة', 'الفاتورة', 'رقم الإشعار']);
+          if (!no) { n.errors.push('فيه فاتورة من غير رقم'); return; }
+          var rowType = type || INV_EN[cell(r, hh, ['النوع'])] || 'sale';
+          var partyName = cell(r, hh, ['الطرف', partyWord, 'العميل', 'المورد']);
+          if (!partyName) { n.errors.push('فاتورة ' + no + ': من غير طرف'); return; }
+          var party = db().parties.filter(function (x) { return x.name === partyName; })[0];
+          if (!party) {
+            party = { id: C.uid('pt'), name: partyName, type: (rowType === 'sale' || rowType === 'sale_return') ? 'customer' : 'supplier', updatedAt: Date.now() };
+            db().parties.push(party);
+            n.notes.push('طرف جديد: ' + partyName);
+          }
+          var items = byNo[no];
+          if (!items || !items.length) { n.errors.push('فاتورة ' + no + ' من غير بنود'); return; }
+          var existing = db().invoices.filter(function (x) { return x.no === no; })[0];
+          var obj = existing ? Object.assign({}, existing) : { id: C.uid('inv'), no: no };
+          obj.type = rowType; obj.date = datev(r, hh, ['التاريخ']);
+          obj.partyId = party.id; obj.partyName = party.name;
+          obj.items = items; obj.discount = numv(r, hh, ['الخصم']);
+          obj.notes = cell(r, hh, ['ملاحظات']);
+          var whName = cell(r, hh, ['المخزن']);
+          if (whName) {
+            var w = C.warehouses(db()).filter(function (x) { return x.name === whName; })[0];
+            if (w) obj.wh = w.id;
+            else { n.errors.push('فاتورة ' + no + ': مخزن مش موجود (' + whName + ')'); return; }
+          }
+          if (!obj.wh) obj.wh = C.defaultWhId(db());
+          var res = C.saveInvoice(db(), obj);
+          if (res.error) n.errors.push(no + ': ' + res.error);
+          else {
+            if (existing) n.updated++; else n.added++;
+            items.forEach(function (l) {
+              var it = C.itemById(db(), l.itemId) || {};
+              if (C.stockOf(db(), l.itemId) < -0.0001) n.notes.push('رصيد ' + (it.name || '') + ' بقى سالب (' + C.qty(C.stockOf(db(), l.itemId)) + ')');
+            });
+          }
+        });
+        return n;
+      }
+    };
+  }
+  SPECS.inv_sale = invSpec('sale');
+  SPECS.inv_purchase = invSpec('purchase');
+  SPECS.inv_sale_return = invSpec('sale_return');
+  SPECS.inv_purchase_return = invSpec('purchase_return');
+  SPECS.invoices = invSpec(null);
 
   /* 6) القيود */
   SPECS.journal = {
@@ -558,10 +630,11 @@
   function bar(key) {
     var s = SPECS[key];
     if (!s) return '';
+    var tag = s.type ? ' — ' + s.title : '';
     return '<div class="btn-row xl-bar" style="margin-bottom:10px">' +
-      '<button class="btn sm" data-xl="export:' + key + '">⤓ تصدير Excel</button>' +
-      (s.template ? '<button class="btn sm" data-xl="template:' + key + '">⤓ نموذج Excel</button>' : '') +
-      (s.importable ? '<button class="btn sm" data-xl="import:' + key + '">⤒ استيراد Excel</button>' : '') +
+      '<button class="btn sm" data-xl="export:' + key + '">⤓ تصدير Excel' + esc(tag) + '</button>' +
+      (s.template ? '<button class="btn sm" data-xl="template:' + key + '">⤓ نموذج Excel' + esc(tag) + '</button>' : '') +
+      (s.importable ? '<button class="btn sm" data-xl="import:' + key + '">⤒ استيراد Excel' + esc(tag) + '</button>' : '') +
       '</div>';
   }
 
