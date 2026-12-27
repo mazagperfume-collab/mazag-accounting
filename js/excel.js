@@ -87,6 +87,26 @@
 
   function unitOf(v, fallback) { var u = C.unitCode(v); return u || fallback || 'pc'; }
 
+  /* ---------- منع تكرار الأكواد ---------- */
+  // بيرجع أول كود متكرر جوه الملف نفسه، مع أرقام السطور (سطر الهيدر = 1)
+  function dupInFile(rows, getCode) {
+    var seen = {};
+    var out = [];
+    rows.forEach(function (r, idx) {
+      var code = C.normCode(getCode(r));
+      if (!code) return;
+      var line = idx + 2;
+      if (seen[code]) out.push({ code: code, first: seen[code], again: line });
+      else seen[code] = line;
+    });
+    return out;
+  }
+  function dupMsg(what, dups) {
+    return dups.slice(0, 3).map(function (d) {
+      return what + ' ' + d.code + ' مكرر — السطر ' + d.first + ' والسطر ' + d.again;
+    }).join(' | ');
+  }
+
   /* ---------- مواصفات الشاشات ---------- */
   var SPECS = {};
 
@@ -111,11 +131,17 @@
     },
     importable: true,
     importFn: function (wb) {
-      var rows = rowsOf(wb, 0), h = mapHeader(rows[0]), n = { added: 0, updated: 0, errors: [] };
+      var rows = rowsOf(wb, 0), h = mapHeader(rows[0]), n = { added: 0, updated: 0, errors: [], notes: [] };
+      var dup = dupInFile(rows.slice(1), function (r) { return cell(r, h, ['الكود', 'كود', 'code']); });
+      if (dup.length) { n.errors.push(dupMsg('كود الصنف', dup)); return n; }
       rows.slice(1).forEach(function (r, idx) {
         var name = cell(r, h, ['الاسم', 'اسم الصنف', 'name']);
         if (!name) return;
         var code = cell(r, h, ['الكود', 'كود', 'code']);
+        if (code) {
+          var clash = db().items.filter(function (x) { return C.normCode(x.code) === C.normCode(code) && C.normCode(x.name) !== C.normCode(name); })[0];
+          if (clash) { n.errors.push('السطر ' + (idx + 2) + ': الكود ' + code + ' مستخدم بالفعل في الصنف «' + clash.name + '»'); return; }
+        }
         var it = db().items.filter(function (x) { return (code && x.code === code) || (!code && x.name === name); })[0];
         var isNew = !it;
         if (!it) it = { id: C.uid('it'), cost: 0, updatedAt: 1 };
@@ -159,7 +185,9 @@
     },
     importable: true,
     importFn: function (wb) {
-      var rows = rowsOf(wb, 0), h = mapHeader(rows[0]), n = { added: 0, updated: 0, errors: [] };
+      var rows = rowsOf(wb, 0), h = mapHeader(rows[0]), n = { added: 0, updated: 0, errors: [], notes: [] };
+      var dup = dupInFile(rows.slice(1), function (r) { return cell(r, h, ['الاسم', 'اسم العميل', 'الاسم / الشركة']); });
+      if (dup.length) { n.errors.push(dupMsg('الاسم', dup)); return n; }
       rows.slice(1).forEach(function (r) {
         var name = cell(r, h, ['الاسم', 'اسم العميل', 'الاسم / الشركة']);
         if (!name) return;
@@ -197,11 +225,17 @@
     },
     importable: true,
     importFn: function (wb) {
-      var rows = rowsOf(wb, 0), h = mapHeader(rows[0]), n = { added: 0, updated: 0, errors: [] };
-      rows.slice(1).forEach(function (r) {
+      var rows = rowsOf(wb, 0), h = mapHeader(rows[0]), n = { added: 0, updated: 0, errors: [], notes: [] };
+      var dup = dupInFile(rows.slice(1), function (r) { return cell(r, h, ['الكود', 'كود الحساب']); });
+      if (dup.length) { n.errors.push(dupMsg('كود الحساب', dup)); return n; }
+      rows.slice(1).forEach(function (r, idx) {
         var code = cell(r, h, ['الكود', 'كود الحساب']), name = cell(r, h, ['الاسم', 'اسم الحساب']);
         if (!code || !name) return;
         var a = C.acc(db(), code);
+        if (a && C.normCode(a.name) !== C.normCode(name)) {
+          n.errors.push('السطر ' + (idx + 2) + ': كود الحساب ' + code + ' مستخدم بالفعل في «' + a.name + '»');
+          return;
+        }
         var isNew = !a;
         if (!a) a = { id: C.uid('acc'), updatedAt: 1, opening: 0 };
         a.code = code; a.name = name;
@@ -374,6 +408,16 @@
         var hh = mapHeader(heads[0]);
         var lines = rowsOf(wb, 'البنود');
         var lh = lines.length ? mapHeader(lines[0]) : {};
+        // منع تكرار رقم الفاتورة جوه الملف نفسه (لكل نوع على حدة)
+        var seenNo = {};
+        heads.slice(1).forEach(function (r, idx) {
+          var no = C.normCode(cell(r, hh, ['رقم الفاتورة', 'الفاتورة', 'رقم الإشعار']));
+          if (!no) return;
+          var line = idx + 2;
+          if (seenNo[no]) n.errors.push('رقم الفاتورة ' + no + ' مكرر — السطر ' + seenNo[no] + ' والسطر ' + line);
+          else seenNo[no] = line;
+        });
+        if (n.errors.length) return n;
         var byNo = {};
         lines.slice(1).forEach(function (r) {
           var no = cell(r, lh, ['رقم الفاتورة', 'الفاتورة', 'رقم الإشعار']);
@@ -654,13 +698,18 @@
     var s = SPECS[key];
     if (!s || !s.importable || !ready()) return;
     readFile(function (wb) {
+      var snapshot = JSON.stringify(window.App.db); // عشان لو فيه أي مشكلة مايتسجلش نص استيراد
       var n = s.importFn(wb);
+      if (n.errors && n.errors.length) {
+        window.App.db = JSON.parse(snapshot);
+        save();
+        window.App.toast('اتوقف الاستيراد — مفيش حاجة اتسجلت. ' + n.errors.slice(0, 3).join(' | '), true);
+        return;
+      }
       save();
       var msg = 'اتضاف ' + (n.added || 0) + ' واتحدّث ' + (n.updated || 0);
       if (n.notes && n.notes.length) msg += ' • ' + n.notes.slice(0, 2).join(' • ');
-      if (n.errors && n.errors.length) {
-        window.App.toast(msg + ' — ' + n.errors.length + ' مشكلة: ' + n.errors.slice(0, 2).join(' | '), true);
-      } else window.App.toast(msg);
+      window.App.toast(msg);
     });
   }
 

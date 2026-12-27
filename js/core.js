@@ -195,6 +195,17 @@
     var year = new Date().getFullYear();
     return (prefix || '') + year + '-' + String(k).padStart(4, '0');
   }
+  function normCode(v) { return String(v == null ? '' : v).trim().toUpperCase(); }
+  function dupCode(list, code, exceptId, key) {
+    var c = normCode(code);
+    if (!c) return null;
+    var k = key || 'code';
+    var hit = null;
+    (list || []).forEach(function (x) {
+      if (!hit && (!exceptId || x.id !== exceptId) && normCode(x[k]) === c) hit = x;
+    });
+    return hit;
+  }
   function addEntry(db, e) {
     e.id = e.id || uid('e');
     e.lines = (e.lines || []).map(function (l) {
@@ -520,6 +531,13 @@
     inv.id = inv.id || uid('inv');
     inv.no = inv.no || nextNo(db, inv.type, inv.type === 'sale' ? 'S' : inv.type === 'purchase' ? 'P' : inv.type === 'sale_return' ? 'SR' : 'PR');
     inv.date = inv.date || todayISO();
+    var sameNo = null;
+    db.invoices.forEach(function (x) {
+      if (!sameNo && x.id !== inv.id && normCode(x.no) === normCode(inv.no)) sameNo = x;
+    });
+    if (sameNo) {
+      return { error: 'رقم ' + inv.no + ' مستخدم بالفعل في ' + (INV_TYPES[sameNo.type] ? INV_TYPES[sameNo.type].label : sameNo.type) + ' — غيّر الرقم' };
+    }
     inv.wh = inv.wh || defaultWhId(db);
     inv.updatedAt = Date.now();
     inv.totals = t;
@@ -986,6 +1004,7 @@
     toCSV: toCSV, parseCSV: parseCSV, dashboard: dashboard, inPeriod: inPeriod, byDateThenNo: byDateThenNo,
     defaultWarehouses: defaultWarehouses, warehouses: warehouses, whById: whById, defaultWhId: defaultWhId,
     whName: whName, whOfKind: whOfKind, stockByWh: stockByWh, whValue: whValue, WH_KINDS: WH_KINDS,
+    normCode: normCode, dupCode: dupCode,
     saveTransfer: saveTransfer, deleteTransfer: deleteTransfer, finishProduction: finishProduction,
     UNITS: UNITS, unitCode: unitCode, unitLabel: unitLabel, unitFamily: unitFamily, unitFactor: unitFactor,
     unitsOf: unitsOf, toItemQty: toItemQty, toItemPrice: toItemPrice, qtyLabel: qtyLabel,

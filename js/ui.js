@@ -598,6 +598,8 @@
       onSave: function (root) {
         var f = readForm(root);
         if (!f.name) { toast('اكتب اسم الصنف', true); return false; }
+        var dup = C.dupCode(db.items, f.code, it ? it.id : null);
+        if (dup) { toast('الكود ' + f.code + ' مستخدم بالفعل في الصنف «' + dup.name + '» — غيّر الكود', true); return false; }
         var obj = it || { id: C.uid('it'), cost: 0, updatedAt: 1 };
         obj.code = f.code; obj.name = f.name; obj.cat = f.cat; obj.unit = C.unitCode(f.unit);
         obj.wh = f.wh || C.defaultWhId(db);
@@ -718,6 +720,10 @@
       onSave: function (root) {
         var f = readForm(root);
         if (!f.name) { toast('اكتب الاسم', true); return false; }
+        var dupP = db.parties.filter(function (x) {
+          return x.id !== (p ? p.id : null) && x.name.trim() === f.name.trim() && x.type === f.type;
+        })[0];
+        if (dupP) { toast('«' + f.name + '» موجود بالفعل كـ' + (f.type === 'customer' ? 'عميل' : 'مورد'), true); return false; }
         var obj = p || { id: C.uid('pt'), updatedAt: 1 };
         obj.name = f.name; obj.type = f.type; obj.phone = f.phone; obj.address = f.address; obj.notes = f.notes;
         obj.updatedAt = Date.now();
@@ -1060,7 +1066,8 @@
       onSave: function (root) {
         var f = readForm(root);
         if (!f.code || !f.name) { toast('اكتب الكود والاسم', true); return false; }
-        if (!a && C.acc(db, f.code)) { toast('الكود مستخدم', true); return false; }
+        var dupAcc = C.dupCode(db.accounts, f.code, a ? a.id : null);
+        if (dupAcc) { toast('كود الحساب ' + f.code + ' مستخدم بالفعل في «' + dupAcc.name + '»', true); return false; }
         var obj = a || { id: C.uid('acc'), updatedAt: 1 };
         obj.code = f.code; obj.name = f.name; obj.type = f.type; obj.parent = f.parent || null;
         obj.leaf = !db.accounts.some(function (x) { return x.parent === obj.code; });
