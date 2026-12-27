@@ -87,6 +87,32 @@
 
   function unitOf(v, fallback) { var u = C.unitCode(v); return u || fallback || 'pc'; }
 
+  /* ---------- أصناف جديدة من الاستيراد ---------- */
+  var WEIGHT_U = ['g', 'kg'], VOL_U = ['ml', 'l'];
+  function guessCat(unit) {
+    if (WEIGHT_U.indexOf(unit) >= 0) return 'oil';
+    if (VOL_U.indexOf(unit) >= 0) return 'alcohol';
+    return 'other';
+  }
+  function nextItemCode() {
+    var n = db().items.length + 1, code;
+    do { code = 'IT-' + String(n).padStart(4, '0'); n++; } while (C.dupCode(db().items, code));
+    return code;
+  }
+  function createMissingItems(list) {
+    var made = [];
+    list.forEach(function (m) {
+      var it = {
+        id: C.uid('it'), code: nextItemCode(), name: m.name, cat: guessCat(m.unit || 'pc'),
+        unit: m.unit || 'pc', cost: 0, salePrice: 0, minQty: 0,
+        wh: C.defaultWhId(db()), updatedAt: Date.now()
+      };
+      db().items.push(it);
+      made.push(it);
+    });
+    return made;
+  }
+
   /* ---------- منع تكرار الأكواد ---------- */
   // بيرجع أول كود متكرر جوه الملف نفسه، مع أرقام السطور (سطر الهيدر = 1)
   function dupInFile(rows, getCode) {
@@ -418,6 +444,30 @@
           else seenNo[no] = line;
         });
         if (n.errors.length) return n;
+
+        // أصناف مش موجودة؟ في الشراء ومرتجع الشراء نقدر نعملها أصناف جديدة بعد موافقة المستخدم
+        var canCreate = type === 'purchase' || type === 'purchase_return';
+        var missing = {}, missingList = [], missingLines = [];
+        lines.slice(1).forEach(function (r, idx) {
+          var no = cell(r, lh, ['رقم الفاتورة', 'الفاتورة', 'رقم الإشعار']);
+          var itemName = cell(r, lh, ['الصنف', 'اسم الصنف']);
+          if (!itemName) return;
+          var item = db().items.filter(function (x) { return x.name === itemName || x.code === itemName; })[0];
+          if (item) return;
+          var key = C.normCode(itemName);
+          if (canCreate) {
+            if (!missing[key]) {
+              missing[key] = true;
+              missingList.push({ name: itemName, unit: unitOf(cell(r, lh, ['الوحدة']), 'pc'), line: idx + 2 });
+            }
+            missingLines.push(idx + 2);
+          } else {
+            n.errors.push('السطر ' + (idx + 2) + ': صنف مش موجود — ' + itemName);
+          }
+        });
+        if (n.errors.length) return n;
+        if (missingList.length) { n.missing = missingList; return n; }
+
         var byNo = {};
         lines.slice(1).forEach(function (r) {
           var no = cell(r, lh, ['رقم الفاتورة', 'الفاتورة', 'رقم الإشعار']);
@@ -694,12 +744,47 @@
     writeBook('mazag-template-' + key, s.template());
     window.App.toast('اتنزّل النموذج — املا الأعمدة وارجع استورده');
   }
+  function finishImport(n, key) {
+    save();
+    var msg = 'اتضاف ' + (n.added || 0) + ' واتحدّث ' + (n.updated || 0);
+    if (n.notes && n.notes.length) msg += ' • ' + n.notes.slice(0, 2).join(' • ');
+    window.App.toast(msg);
+  }
+  function askCreateItems(missing, wb, spec, snapshot) {
+    var shown = missing.slice(0, 8).map(function (m) { return m.name; }).join('، ');
+    var cats = { oil: 'زيوت', alcohol: 'كحول', other: 'أخرى' };
+    var byCat = {};
+    missing.forEach(function (m) { var c = cats[guessCat(m.unit)]; byCat[c] = (byCat[c] || 0) + 1; });
+    var catTxt = Object.keys(byCat).map(function (k) { return byCat[k] + ' ' + k; }).join(' • ');
+    var body = '<p style="margin:0 0 8px">الملف فيه <b>' + missing.length + '</b> صنف مش موجودين في المخزون:<br>' +
+      esc(shown) + (missing.length > 8 ? ' … وغيرهم' : '') + '</p>' +
+      '<div class="hint">لو كمّلت، هيتعملوا أصناف جديدة بكود تلقائي والنوع على حسب الوحدة (' + esc(catTxt) + '). ' +
+      'تقدر تعدّل الاسم أو النوع أو المخزن بعدين من شاشة المخزون.</div>';
+    window.App.openModal('أصناف جديدة في الملف', body, {
+      okText: 'اعملهم وكمّل الاستيراد',
+      onSave: function () {
+        createMissingItems(missing);
+        save();
+        var n2 = spec.importFn(wb);
+        if (n2.missing && n2.missing.length) { window.App.toast('فيه أصناف لسه مش موجودة — جرّب تاني', true); return; }
+        if (n2.errors && n2.errors.length) {
+          window.App.db = JSON.parse(snapshot);
+          save();
+          window.App.toast('اتوقف الاستيراد — مفيش حاجة اتسجلت. ' + n2.errors.slice(0, 3).join(' | '), true);
+          return;
+        }
+        finishImport(n2);
+        if (window.App.render) window.App.render();
+      }
+    });
+  }
   function doImport(key) {
     var s = SPECS[key];
     if (!s || !s.importable || !ready()) return;
     readFile(function (wb) {
       var snapshot = JSON.stringify(window.App.db); // عشان لو فيه أي مشكلة مايتسجلش نص استيراد
       var n = s.importFn(wb);
+      if (n.missing && n.missing.length) { askCreateItems(n.missing, wb, s, snapshot); return; }
       if (n.errors && n.errors.length) {
         window.App.db = JSON.parse(snapshot);
         save();
@@ -738,5 +823,5 @@
     if (b) exportVisibleTable();
   });
 
-  window.Excel = { bar: bar, export: doExport, template: doTemplate, import: doImport, exportVisibleTable: exportVisibleTable, ready: ready, specs: SPECS };
+  window.Excel = { bar: bar, export: doExport, template: doTemplate, import: doImport, exportVisibleTable: exportVisibleTable, ready: ready, specs: SPECS, createMissingItems: createMissingItems };
 })();

@@ -69,6 +69,7 @@
     setTimeout(function () { d.remove(); }, 2600);
   }
   App.toast = toast;
+  App.openModal = function (t, b, o) { return openModal(t, b, o); };
   function today() { return C.todayISO(); }
   function period() {
     if (!App.period) {
