@@ -602,65 +602,105 @@
   SPECS.recipes = {
     title: 'التركيبات',
     exportSheets: function () {
-      var head = [['اسم التركيبة', 'المنتج', 'حجم الزجاجة (مل)', 'نسبة التركيز %', 'الهالك %', 'تكلفة الوحدة']];
-      var lines = [['اسم التركيبة', 'المكوّن', 'الكمية', 'الوحدة']];
+      var head = [['اسم التركيبة', 'المنتج', 'حجم الزجاجة (مل)', 'نسبة التركيز %', 'الهالك %', 'الزيت', 'الكحول', 'تكلفة الوحدة']];
+      var lines = [['اسم التركيبة', 'المكوّن', 'الكمية', 'الوحدة', 'الدور']];
+      var ROLE = { oil: 'زيت', alcohol: 'كحول', bottle: 'زجاجة' };
       (db().recipes || []).forEach(function (r) {
         var p = C.itemById(db(), r.productId) || {};
-        head.push([r.name, p.name || '', C.num(r.sizeMl), C.num(r.concPct), C.num(r.wastePct), C.recipeCost(db(), r).unitCost]);
+        var oil = C.itemById(db(), r.oilItemId) || {}, alc = C.itemById(db(), r.alcoholItemId) || {};
+        head.push([r.name, p.name || '', C.num(r.sizeMl), C.num(r.concPct), C.num(r.wastePct), oil.name || '', alc.name || '', C.recipeCost(db(), r).unitCost]);
         (r.items || []).forEach(function (l) {
           var it = C.itemById(db(), l.itemId) || {};
-          lines.push([r.name, it.name || '', C.num(l.qty), C.unitLabel(it.unit)]);
+          lines.push([r.name, it.name || '', C.num(l.qty), C.unitLabel(it.unit), ROLE[l.role] || 'مكوّن']);
         });
       });
       return [
-        { name: 'التركيبات', aoa: head, widths: [26, 28, 16, 16, 10, 14] },
-        { name: 'المكونات', aoa: lines, widths: [26, 28, 10, 10] }
+        { name: 'التركيبات', aoa: head, widths: [26, 28, 16, 16, 10, 24, 24, 14] },
+        { name: 'المكونات', aoa: lines, widths: [26, 28, 10, 10, 12] }
       ];
     },
     template: function () {
+      var prod = db().items.filter(function (i) { return i.cat === 'finished'; })[0] || db().items[0];
+      var oil = db().items.filter(function (i) { return i.cat === 'oil'; })[0];
+      var alc = db().items.filter(function (i) { return i.cat === 'alcohol'; })[0];
+      var btl = db().items.filter(function (i) { return i.cat === 'bottle'; })[0];
+      var nm = prod ? 'تركيبة ' + prod.name : 'عود رويال 50 مل';
       return [
         { name: 'التركيبات', aoa: [
-          ['اسم التركيبة', 'المنتج', 'حجم الزجاجة (مل)', 'نسبة التركيز %', 'الهالك %'],
-          ['عود رويال 50 مل', 'برفان عود رويال 50 مل', 50, 30, 3]
-        ], widths: [26, 28, 16, 16, 10] },
+          ['اسم التركيبة', 'المنتج', 'حجم الزجاجة (مل)', 'نسبة التركيز %', 'الهالك %', 'الزيت', 'الكحول'],
+          [nm, prod ? prod.name : 'برفان عود رويال 50 مل', 50, 30, 3, oil ? oil.name : 'زيت عود كمبودي', alc ? alc.name : 'كحول إيثيلي 96%']
+        ], widths: [26, 28, 16, 16, 10, 24, 24] },
         { name: 'المكونات', aoa: [
-          ['اسم التركيبة', 'المكوّن', 'الكمية', 'الوحدة'],
-          ['عود رويال 50 مل', 'زجاجة 50 مل', 1, 'قطعة']
-        ], widths: [26, 28, 10, 10] }
+          ['اسم التركيبة', 'المكوّن', 'الكمية', 'الوحدة', 'الدور'],
+          [nm, btl ? btl.name : 'زجاجة 50 مل', 1, 'قطعة', 'زجاجة']
+        ], widths: [26, 28, 10, 10, 12] },
+        { name: 'تعليمات', aoa: [
+          ['إزاي تستخدم الملف ده'],
+          [''],
+          ['1) صف في شيت «التركيبات» لكل تركيبة: اسمها، والمنتج النهائي، وحجم الزجاجة، ونسبة التركيز.'],
+          ['2) سطر في شيت «المكونات» لكل مكوّن (الزجاجة، الغطاء، البخاخ…). اسم التركيبة لازم يطابق اللي في الشيت الأول.'],
+          ['3) الزيت والكحول بيتحسبوا تلقائي من الحجم ونسبة التركيز — مش لازم تكتبهم في المكونات.'],
+          ['4) نفس اسم التركيبة = تحديث للتركيبة الموجودة، مش تكرار.'],
+          ['5) الأسماء بتتطابق بمرونة (همزات، ى/ي، ة/ه، مسافات، تشكيل) — لكن المكوّن لازم يكون موجود في المخزون.'],
+          ['6) أي مشكلة في الملف بتوقف الاستيراد كله، ومفيش ولا سطر بيتسجل.']
+        ], widths: [90] }
       ];
     },
     importable: true,
     importFn: function (wb) {
-      var n = { added: 0, updated: 0, errors: [] };
-      var heads = rowsOf(wb, 0), hh = mapHeader(heads[0]);
+      var n = { added: 0, updated: 0, errors: [], notes: [] };
+      var heads = rowsOf(wb, 0);
+      if (!heads.length) { n.errors.push('الملف فاضي'); return n; }
+      var hh = mapHeader(heads[0]);
       var lines = rowsOf(wb, 'المكونات'), lh = lines.length ? mapHeader(lines[0]) : {};
+      var ROLE_EN = { 'زيت': 'oil', 'كحول': 'alcohol', 'زجاجة': 'bottle', 'غطاء': 'cap', 'بخاخ': 'spray' };
+      var dup = dupInFile(heads.slice(1), function (r) { return cell(r, hh, ['اسم التركيبة', 'التركيبة']); });
+      if (dup.length) { n.errors.push(dupMsg('اسم التركيبة', dup)); return n; }
       var byName = {};
-      lines.slice(1).forEach(function (r) {
+      lines.slice(1).forEach(function (r, idx) {
         var nm = cell(r, lh, ['اسم التركيبة', 'التركيبة']);
         var itemName = cell(r, lh, ['المكوّن', 'الصنف']);
         if (!nm || !itemName) return;
-        var it = db().items.filter(function (x) { return x.name === itemName || x.code === itemName; })[0];
-        if (!it) { n.errors.push('مكوّن مش موجود: ' + itemName); return; }
+        var f = findItem(itemName);
+        if (f && f.ambiguous) {
+          n.errors.push('السطر ' + (idx + 2) + ': فيه أكتر من صنف مطابق لـ «' + itemName + '» — ' + f.ambiguous.map(function (x) { return x.name; }).join('، '));
+          return;
+        }
+        if (!f || !f.item) { n.errors.push('السطر ' + (idx + 2) + ': المكوّن «' + itemName + '» مش موجود في المخزون'); return; }
+        var it = f.item;
         var unit = unitOf(cell(r, lh, ['الوحدة']), it.unit);
-        (byName[nm] = byName[nm] || []).push({ itemId: it.id, qty: C.toItemQty(it, numv(r, lh, ['الكمية']), unit) });
+        var role = ROLE_EN[cell(r, lh, ['الدور'])] || null;
+        var line = { itemId: it.id, qty: C.toItemQty(it, numv(r, lh, ['الكمية']), unit) };
+        if (role) line.role = role;
+        (byName[C.normName(nm)] = byName[C.normName(nm)] || []).push(line);
       });
-      heads.slice(1).forEach(function (r) {
+      heads.slice(1).forEach(function (r, idx) {
         var nm = cell(r, hh, ['اسم التركيبة', 'التركيبة']);
-        var prodName = cell(r, hh, ['المنتج']);
-        if (!nm || !prodName) return;
-        var prod = db().items.filter(function (x) { return x.name === prodName || x.code === prodName; })[0];
-        if (!prod) { n.errors.push('منتج مش موجود: ' + prodName); return; }
-        var rec = (db().recipes || []).filter(function (x) { return x.name === nm; })[0];
+        if (!nm) { n.errors.push('السطر ' + (idx + 2) + ': تركيبة من غير اسم'); return; }
+        var prodName = cell(r, hh, ['المنتج', 'المنتج النهائي']);
+        var prodF = findItem(prodName);
+        if (prodF && prodF.ambiguous) {
+          n.errors.push('السطر ' + (idx + 2) + ': فيه أكتر من منتج مطابق لـ «' + prodName + '» — ' + prodF.ambiguous.map(function (x) { return x.name; }).join('، '));
+          return;
+        }
+        var prod = prodF && prodF.item;
+        if (!prod) { n.errors.push('السطر ' + (idx + 2) + ': المنتج «' + prodName + '» مش موجود في المخزون'); return; }
+        var oilF = findItem(cell(r, hh, ['الزيت'])), alcF = findItem(cell(r, hh, ['الكحول']));
+        var rec = (db().recipes || []).filter(function (x) { return C.normName(x.name) === C.normName(nm); })[0];
         var isNew = !rec;
         if (!rec) rec = { id: C.uid('rec'), updatedAt: 1, items: [] };
         rec.name = nm; rec.productId = prod.id;
-        rec.sizeMl = numv(r, hh, ['حجم الزجاجة (مل)', 'الحجم']);
-        rec.concPct = numv(r, hh, ['نسبة التركيز %', 'النسبة']);
+        rec.sizeMl = numv(r, hh, ['حجم الزجاجة (مل)', 'الحجم', 'حجم الزجاجة']);
+        rec.concPct = numv(r, hh, ['نسبة التركيز %', 'النسبة', 'نسبة التركيز']);
         rec.wastePct = numv(r, hh, ['الهالك %', 'الهالك']);
-        rec.outputQty = 1;
-        if (byName[nm]) rec.items = byName[nm];
-        if (isNew) db().recipes.push(rec); else n.updated++;
-        n.added += isNew ? 1 : 0;
+        rec.oilItemId = oilF && oilF.item ? oilF.item.id : (rec.oilItemId || null);
+        rec.alcoholItemId = alcF && alcF.item ? alcF.item.id : (rec.alcoholItemId || null);
+        rec.outputQty = rec.outputQty || 1;
+        var rl = byName[C.normName(nm)];
+        if (rl && rl.length) rec.items = rl;
+        if (!rec.items || !rec.items.length) { n.errors.push('السطر ' + (idx + 2) + ': تركيبة «' + nm + '» من غير مكونات'); return; }
+        if (rec.sizeMl && rec.concPct) C.applyRecipeMix(db(), rec);
+        if (isNew) { db().recipes.push(rec); n.added++; } else n.updated++;
       });
       return n;
     }
@@ -699,16 +739,106 @@
   SPECS.productions = {
     title: 'أوامر التصنيع',
     exportSheets: function () {
-      var aoa = [['رقم الأمر', 'التاريخ', 'التركيبة', 'المنتج', 'الكمية', 'تكلفة الوحدة', 'الإجمالي']];
+      var aoa = [['رقم الأمر', 'التاريخ', 'التركيبة', 'المنتج', 'الكمية', 'إنتاج في مخزن', 'سحب الخامات من', 'الحالة', 'تكلفة الوحدة', 'الإجمالي']];
       (db().productions || []).forEach(function (p) {
         var rec = C.recipeById(db(), p.recipeId) || {};
         var prod = C.itemById(db(), rec.productId) || {};
-        aoa.push([p.no, C.fmtDate(p.date), rec.name || '', prod.name || '', C.num(p.qty), C.num(p.unitCost), C.num(p.totalCost)]);
+        aoa.push([p.no, C.fmtDate(p.date), rec.name || '', prod.name || '', C.num(p.qty),
+          C.whName(db(), p.wh), C.whName(db(), p.sourceWh), p.status === 'wip' ? 'تحت التشغيل' : 'تم',
+          C.num(p.unitCost), C.num(p.totalCost)]);
       });
-      return [{ name: 'أوامر التصنيع', aoa: aoa, widths: [14, 12, 26, 28, 10, 14, 14] }];
+      return [{ name: 'أوامر التصنيع', aoa: aoa, widths: [14, 12, 26, 28, 10, 20, 20, 14, 14, 14] }];
     },
-    template: null,
-    importable: false
+    template: function () {
+      var rec = (db().recipes || [])[0];
+      var pname = rec ? rec.name : 'تركيبة عود رويال 50 مل';
+      return [
+        { name: 'أوامر التصنيع', aoa: [
+          ['رقم الأمر', 'التاريخ', 'التركيبة', 'المنتج', 'الكمية', 'إنتاج في مخزن', 'سحب الخامات من', 'الحالة'],
+          ['PRD-1001', '27/12/2026', pname, '', 10, 'مخزن المنتجات التامة', 'مخزن الزيوت', 'تم']
+        ], widths: [14, 12, 26, 28, 10, 20, 20, 14] },
+        { name: 'تعليمات', aoa: [
+          ['إزاي تستخدم الملف ده'],
+          [''],
+          ['1) صف لكل أمر تصنيع: رقم الأمر، التاريخ، اسم التركيبة (أو اسم المنتج)، والكمية.'],
+          ['2) «إنتاج في مخزن»: مخزن المنتجات التامة لو الأمر خلص، أو «مخزن تحت التشغيل» لو لسه شغال.'],
+          ['3) «سحب الخامات من»: المخزن اللي هتتسحب منه الخامات (اللي ملهاش مخزن محدد في الصنف).'],
+          ['4) الأمر بيخصم الخامات ويزوّد المنتج ويعمل قيده — زي ما بتعمله بالإيد.'],
+          ['5) لو الخامات مش كافية، الأمر مايتسجلش والملف كله بيوقف ويقولك السطر والناقص.'],
+          ['6) رقم أمر موجود قبل كده: بيتحدّث لو لسه «تحت التشغيل»، وبيترفض لو خلص واستلمته.']
+        ], widths: [90] }
+      ];
+    },
+    importable: true,
+    importFn: function (wb) {
+      var n = { added: 0, updated: 0, errors: [], notes: [] };
+      var rows = rowsOf(wb, 0);
+      if (!rows.length) { n.errors.push('الملف فاضي'); return n; }
+      var h = mapHeader(rows[0]);
+      var dup = dupInFile(rows.slice(1), function (r) { return cell(r, h, ['رقم الأمر', 'رقم أمر التصنيع', 'الأمر']); });
+      if (dup.length) { n.errors.push(dupMsg('رقم الأمر', dup)); return n; }
+      rows.slice(1).forEach(function (r, idx) {
+        var line = idx + 2;
+        var no = cell(r, h, ['رقم الأمر', 'رقم أمر التصنيع', 'الأمر']);
+        var recName = cell(r, h, ['التركيبة', 'اسم التركيبة']);
+        var prodName = cell(r, h, ['المنتج']);
+        var qty = numv(r, h, ['الكمية']);
+        if (!recName && !prodName) { n.errors.push('السطر ' + line + ': اكتب اسم التركيبة أو المنتج'); return; }
+        if (!qty || qty <= 0) { n.errors.push('السطر ' + line + ': الكمية لازم تكون أكبر من صفر'); return; }
+        var rec = null;
+        if (recName) {
+          var rn = C.normName(recName);
+          rec = (db().recipes || []).filter(function (x) { return C.normName(x.name) === rn; })[0] || null;
+          if (!rec) {
+            rec = (db().recipes || []).filter(function (x) {
+              var it = C.itemById(db(), x.productId) || {};
+              return C.normName(it.name) === rn;
+            })[0] || null;
+          }
+        }
+        if (!rec && prodName) {
+          var pf = findItem(prodName);
+          if (pf && pf.item) rec = (db().recipes || []).filter(function (x) { return x.productId === pf.item.id; })[0] || null;
+        }
+        if (!rec) { n.errors.push('السطر ' + line + ': مفيش تركيبة بالاسم «' + (recName || prodName) + '»'); return; }
+        var whName = cell(r, h, ['إنتاج في مخزن', 'المخزن']);
+        var srcName = cell(r, h, ['سحب الخامات من', 'مخزن الخامات']);
+        var status = cell(r, h, ['الحالة', 'الوضع']);
+        var whId;
+        if (whName) {
+          var w = C.warehouses(db()).filter(function (x) { return C.normName(x.name) === C.normName(whName); })[0];
+          if (!w) { n.errors.push('السطر ' + line + ': مخزن مش موجود — ' + whName); return; }
+          whId = w.id;
+        } else {
+          whId = (status && status.indexOf('تحت') >= 0) ? C.whOfKind(db(), 'wip') : C.whOfKind(db(), 'finished');
+        }
+        var srcId = null;
+        if (srcName) {
+          var sr = C.warehouses(db()).filter(function (x) { return C.normName(x.name) === C.normName(srcName); })[0];
+          if (!sr) { n.errors.push('السطر ' + line + ': مخزن السحب مش موجود — ' + srcName); return; }
+          srcId = sr.id;
+        }
+        if (no) {
+          var ex = (db().productions || []).filter(function (x) { return C.normCode(x.no) === C.normCode(no); })[0];
+          if (ex && ex.status !== 'wip') {
+            n.errors.push('السطر ' + line + ': الأمر ' + no + ' خلص واستلمته — مش ممكن يتعدّل بالاستيراد');
+            return;
+          }
+          if (ex) {
+            var res0 = C.saveProduction(db(), { id: ex.id, no: ex.no, recipeId: rec.id, qty: qty, date: datev(r, h, ['التاريخ']), wh: whId, sourceWh: srcId, note: ex.note });
+            if (res0.error) { n.errors.push('السطر ' + line + ': ' + res0.error); return; }
+            n.updated++; return;
+          }
+        }
+        var res = C.saveProduction(db(), {
+          recipeId: rec.id, qty: qty, date: datev(r, h, ['التاريخ']),
+          wh: whId, sourceWh: srcId, no: no || null
+        });
+        if (res.error) { n.errors.push('السطر ' + line + ': ' + res.error); return; }
+        n.added++;
+      });
+      return n;
+    }
   };
 
   /* 9) الحركات (الخزينة) — تصدير + استيراد */
