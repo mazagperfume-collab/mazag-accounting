@@ -69,6 +69,26 @@
     setTimeout(function () { d.remove(); }, 2600);
   }
   App.toast = toast;
+  // رسالة خطأ ثابتة لحد ما المستخدم يقفلها بنفسه
+  function alertPanel(title, msg) {
+    var old = document.getElementById('alertPanel');
+    if (old) old.remove();
+    var d = document.createElement('div');
+    d.id = 'alertPanel'; d.className = 'alert-panel';
+    var t = document.createElement('div'); t.className = 'ap-t'; t.textContent = title || 'فيه مشكلة';
+    var b = document.createElement('div'); b.className = 'ap-b'; b.textContent = msg || '';
+    var x = document.createElement('button'); x.className = 'ap-x'; x.textContent = '×'; x.setAttribute('aria-label', 'إغلاق');
+    x.onclick = function () { d.remove(); };
+    d.appendChild(x); d.appendChild(t); d.appendChild(b);
+    document.body.appendChild(d);
+    return d;
+  }
+  App.alert = alertPanel;
+  // تحذير في الفورم: بانل ثابت لحد ما المستخدم يقفله بنفسه
+  function formErr(root, msg, title) {
+    return alertPanel(title || 'مش هينفع يتسجل', msg);
+  }
+  App.formErr = formErr;
   App.openModal = function (t, b, o) { return openModal(t, b, o); };
   function today() { return C.todayISO(); }
   function period() {
@@ -600,7 +620,7 @@
         var f = readForm(root);
         if (!f.name) { toast('اكتب اسم الصنف', true); return false; }
         var dup = C.dupCode(db.items, f.code, it ? it.id : null);
-        if (dup) { toast('الكود ' + f.code + ' مستخدم بالفعل في الصنف «' + dup.name + '» — غيّر الكود', true); return false; }
+        if (dup) { formErr(root, 'الكود ' + f.code + ' مستخدم بالفعل في الصنف «' + dup.name + '» — غيّر الكود عشان ميتعملش صنف مكرر.', 'كود الصنف مكرر'); return false; }
         var obj = it || { id: C.uid('it'), cost: 0, updatedAt: 1 };
         obj.code = f.code; obj.name = f.name; obj.cat = f.cat; obj.unit = C.unitCode(f.unit);
         obj.wh = f.wh || C.defaultWhId(db);
@@ -724,7 +744,7 @@
         var dupP = db.parties.filter(function (x) {
           return x.id !== (p ? p.id : null) && x.name.trim() === f.name.trim() && x.type === f.type;
         })[0];
-        if (dupP) { toast('«' + f.name + '» موجود بالفعل كـ' + (f.type === 'customer' ? 'عميل' : 'مورد'), true); return false; }
+        if (dupP) { formErr(root, '«' + f.name + '» موجود بالفعل كـ' + (f.type === 'customer' ? 'عميل' : 'مورد') + ' — غيّر الاسم أو النوع.', 'الاسم مكرر'); return false; }
         var obj = p || { id: C.uid('pt'), updatedAt: 1 };
         obj.name = f.name; obj.type = f.type; obj.phone = f.phone; obj.address = f.address; obj.notes = f.notes;
         obj.updatedAt = Date.now();
@@ -1068,7 +1088,7 @@
         var f = readForm(root);
         if (!f.code || !f.name) { toast('اكتب الكود والاسم', true); return false; }
         var dupAcc = C.dupCode(db.accounts, f.code, a ? a.id : null);
-        if (dupAcc) { toast('كود الحساب ' + f.code + ' مستخدم بالفعل في «' + dupAcc.name + '»', true); return false; }
+        if (dupAcc) { formErr(root, 'كود الحساب ' + f.code + ' مستخدم بالفعل في «' + dupAcc.name + '» — غيّر الكود.', 'كود الحساب مكرر'); return false; }
         var obj = a || { id: C.uid('acc'), updatedAt: 1 };
         obj.code = f.code; obj.name = f.name; obj.type = f.type; obj.parent = f.parent || null;
         obj.leaf = !db.accounts.some(function (x) { return x.parent === obj.code; });
