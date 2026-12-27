@@ -1682,12 +1682,12 @@
       var fa = a.cat === 'finished' ? 0 : 1, fb = b.cat === 'finished' ? 0 : 1;
       return fa - fb || a.name.localeCompare(b.name, 'ar');
     });
-    return [['', '— اختر المنتج —']].concat(items.map(function (i) { return [i.id, i.name + ' (' + C.unitLabel(i.unit) + ')']; }));
+    return [['', '— اختر المنتج —']].concat(items.map(function (i) { return [i.id, i.name]; }));
   }
   function compOptions() {
     var db = App.db;
     var items = db.items.slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'ar'); });
-    return [['', '— مكوّن —']].concat(items.map(function (i) { return [i.id, i.name + ' (' + C.unitLabel(i.unit) + ')']; }));
+    return [['', '— مكوّن —']].concat(items.map(function (i) { return [i.id, i.name]; }));
   }
 
   function openRecipe(id) {
@@ -2073,7 +2073,7 @@
     var whs = C.warehouses(db);
     var whOpts = whs.map(function (w) { return [w.id, w.name]; });
     var itemOpts = [['', '— صنف —']].concat(db.items.slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'ar'); })
-      .map(function (i) { return [i.id, i.name + ' (' + C.unitLabel(i.unit) + ')']; }));
+      .map(function (i) { return [i.id, i.name]; }));
     var body = '<div class="grid2">' +
       fld('من مخزن', select('fromWh', whOpts, tr ? tr.fromWh : C.defaultWhId(db))) +
       fld('إلى مخزن', select('toWh', whOpts, tr ? tr.toWh : C.whOfKind(db, 'finished'))) +
