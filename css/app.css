@@ -228,6 +228,13 @@ tr.total-row td { font-weight: 700; background: #faf8f3; }
 /* سطور الفاتورة مع خانة الوحدة */
 .line-row.inv { grid-template-columns: 1fr 52px 56px 66px 44px 26px; }
 .line-row.inv select, .line-row.inv input { font-size: 12.5px; padding: 6px 4px; }
+/* على الموبايل: الصنف في سطر لوحده والكمية/الوحدة/السعر/الضريبة تحته */
+@media (max-width: 640px) {
+  .line-row.inv { grid-template-columns: 1fr 56px 60px 26px; row-gap: 4px; }
+  .line-row.inv .combo { grid-column: 1 / -1; }
+  .line-row.inv .combo-in { font-size: 13px; padding: 8px 6px; }
+  .line-row.inv .del { grid-column: 4; grid-row: 1; justify-self: end; }
+}
 @media (min-width: 720px) {
   .line-row.inv { grid-template-columns: 1fr 64px 66px 84px 52px 30px; }
 }
