@@ -1846,6 +1846,24 @@
           $$('.rrow', root).forEach(function (row) { row.removeAttribute('data-manual'); });
           applyMix();
         };
+        // اسم التركيبة الافتراضي = اسم الصنف، وقابل للتعديل من غير ما يغيّر اسم الصنف نفسه
+        var nameEl = $('[name=name]', root);
+        var prodEl = $('[name=productId]', root);
+        function autoName(force) {
+          if (!nameEl || !prodEl) return;
+          var it = C.itemById(db, prodEl.value) || {};
+          var auto = nameEl.getAttribute('data-auto') === '1';
+          if (it.name && (force || !nameEl.value.trim() || auto)) {
+            nameEl.value = it.name;
+            nameEl.setAttribute('data-auto', '1');
+          }
+        }
+        if (nameEl) {
+          nameEl.addEventListener('input', function () { nameEl.removeAttribute('data-auto'); });
+          nameEl.addEventListener('change', function () { nameEl.removeAttribute('data-auto'); });
+        }
+        if (prodEl) prodEl.addEventListener('change', function () { autoName(false); });
+        if (!r && nameEl && !nameEl.value.trim()) autoName(true);
         ['sizeMl', 'concPct', 'oilItemId', 'alcoholItemId'].forEach(function (n) {
           var el = $('[name=' + n + ']', root);
           if (!el) return;
