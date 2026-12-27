@@ -191,11 +191,141 @@
       (opts.ph ? ' placeholder="' + esc(opts.ph) + '"' : '') +
       (opts.readonly ? ' readonly' : '') + '>';
   }
+  var comboSeq = 0;
+  // قايمة اختيار أو كتابة: input ظاهر + datalist + select مخفي شايل القيمة (الكود/الـ id)
   function select(name, options, value) {
-    return '<select name="' + name + '" class="' + name + '">' + options.map(function (o) {
-      var v = Array.isArray(o) ? o[0] : o, l = Array.isArray(o) ? o[1] : o;
-      return '<option value="' + esc(v) + '"' + (String(v) === String(value) ? ' selected' : '') + '>' + esc(l) + '</option>';
-    }).join('') + '</select>';
+    var opts = options.map(function (o) {
+      return { v: Array.isArray(o) ? o[0] : o, l: Array.isArray(o) ? o[1] : o };
+    });
+    var cur = opts.filter(function (o) { return String(o.v) === String(value); })[0];
+    var id = 'dl' + (++comboSeq);
+    return '<span class="combo">' +
+      '<input class="combo-in" list="' + id + '" autocomplete="off" placeholder="اكتب أو اختار" value="' + esc(cur ? cur.l : '') + '">' +
+      '<datalist id="' + id + '">' + opts.map(function (o) { return '<option value="' + esc(o.l) + '"></option>'; }).join('') + '</datalist>' +
+      '<select name="' + name + '" class="' + name + ' combo-sel">' + opts.map(function (o) {
+        return '<option value="' + esc(o.v) + '"' + (String(o.v) === String(value) ? ' selected' : '') + '>' + esc(o.l) + '</option>';
+      }).join('') + '</select>' +
+      '<span class="combo-new" hidden>جديد</span>' +
+      '</span>';
+  }
+  function comboInputFor(sel) {
+    var wrap = sel.closest ? sel.closest('.combo') : null;
+    return wrap ? wrap.querySelector('.combo-in') : null;
+  }
+  function comboBadge(wrap, on) {
+    var b = wrap && wrap.querySelector('.combo-new');
+    if (b) { if (on) b.removeAttribute('hidden'); else b.setAttribute('hidden', ''); }
+  }
+  // الكتابة اليدوية بتحوّل للقيمة: لو الاسم موجود في القايمة بيختاره، ولو جديد بيتعلّم «جديد»
+  function resolveCombo(inp) {
+    var wrap = inp.closest('.combo');
+    if (!wrap) return;
+    var sel = wrap.querySelector('.combo-sel');
+    if (!sel) return;
+    var txt = String(inp.value || '').trim();
+    var hit = null;
+    Array.prototype.forEach.call(sel.options, function (o) { if (!hit && o.textContent.trim() === txt) hit = o; });
+    if (!hit) {
+      var n = C.normName(txt);
+      Array.prototype.forEach.call(sel.options, function (o) { if (!hit && n && C.normName(o.textContent) === n) hit = o; });
+    }
+    // كود الحساب أو كود الصنف لوحده (اللي قبل «—» أو «•») كفاية للاختيار
+    if (!hit && txt) {
+      var tn = C.normName(txt);
+      Array.prototype.forEach.call(sel.options, function (o) {
+        if (hit) return;
+        var head = String(o.textContent).split(/—|•|\|/)[0];
+        if (C.normName(head) === tn) hit = o;
+      });
+    }
+    if (hit) {
+      sel.value = hit.value;
+      sel.removeAttribute('data-newtext');
+      comboBadge(wrap, false);
+      sel.setAttribute('data-sync', 'in');
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    } else {
+      sel.value = '';
+      sel.setAttribute('data-newtext', txt);
+      comboBadge(wrap, !!txt);
+      sel.setAttribute('data-sync', 'in');
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  }
+  document.addEventListener('input', function (e) {
+    if (e.target && e.target.classList && e.target.classList.contains('combo-in')) resolveCombo(e.target);
+  });
+  document.addEventListener('change', function (e) {
+    var t = e.target;
+    if (!t || !t.classList || !t.classList.contains('combo-sel')) return;
+    if (t.getAttribute('data-sync') === 'in') { t.removeAttribute('data-sync'); return; }
+    var inp = comboInputFor(t);
+    if (!inp) return;
+    var opt = t.options[t.selectedIndex];
+    inp.value = opt ? opt.textContent : '';
+    t.removeAttribute('data-newtext');
+    comboBadge(inp.closest('.combo'), false);
+  });
+  // لو الكود القديم بدّل خيارات القايمة، نعيد بناء الاقتراحات ونزامن النص
+  function refreshCombo(sel) {
+    var wrap = sel.closest('.combo');
+    if (!wrap) return;
+    var inp = wrap.querySelector('.combo-in');
+    var dl = wrap.querySelector('datalist');
+    if (!inp || !dl) return;
+    dl.innerHTML = Array.prototype.map.call(sel.options, function (o) {
+      return '<option value="' + esc(o.textContent) + '"></option>';
+    }).join('');
+    if (sel.value !== '' && sel.options[sel.selectedIndex]) {
+      inp.value = sel.options[sel.selectedIndex].textContent;
+      sel.removeAttribute('data-newtext');
+      comboBadge(wrap, false);
+    }
+  }
+  if (window.MutationObserver) {
+    var comboObs = new MutationObserver(function (muts) {
+      muts.forEach(function (mu) {
+        var t = mu.target;
+        if (t && t.classList && t.classList.contains('combo-sel')) refreshCombo(t);
+      });
+    });
+    comboObs.observe(document.body, { childList: true, subtree: true });
+  }
+  // النص اللي اتكتب ومش موجود في القايمة
+  function newText(root, name) {
+    var el = $('[name=' + name + ']', root);
+    return el ? (el.getAttribute('data-newtext') || '') : '';
+  }
+  // لو المستخدم كتب طرف/مخزن/صنف جديد، نعمله ونكمّل بدل ما نوقف
+  function ensureParty(db, name, type) {
+    var t = String(name || '').trim();
+    if (!t) return null;
+    var found = db.parties.filter(function (p) { return C.normName(p.name) === C.normName(t); })[0];
+    if (found) return found;
+    var p = { id: C.uid('pt'), name: t, type: type, phone: '', address: '', notes: '', updatedAt: Date.now() };
+    db.parties.push(p);
+    return p;
+  }
+  function ensureWarehouse(db, name) {
+    var t = String(name || '').trim();
+    if (!t) return null;
+    var found = C.warehouses(db).filter(function (w) { return C.normName(w.name) === C.normName(t); })[0];
+    if (found) return found;
+    var w = { id: C.uid('wh'), name: t, kind: 'other', isDefault: false, updatedAt: Date.now() };
+    db.warehouses.push(w);
+    return w;
+  }
+  function ensureItem(db, name, unit, cat) {
+    var t = String(name || '').trim();
+    if (!t) return null;
+    var found = C.findItemsByName(db, t);
+    if (found.matches.length) return found.matches[0];
+    var it = {
+      id: C.uid('it'), code: '', name: t, cat: cat || 'other', unit: unit || 'pc',
+      cost: 0, salePrice: 0, minQty: 0, wh: C.defaultWhId(db), updatedAt: Date.now()
+    };
+    db.items.push(it);
+    return it;
   }
   function dateInput(name, value) {
     return '<input name="' + name + '" value="' + C.fmtDate(value || today()) + '" placeholder="dd/mm/yyyy" inputmode="numeric" data-date>';
@@ -203,6 +333,11 @@
   function readForm(rootEl) {
     var o = {};
     $$('[name]', rootEl).forEach(function (el) {
+      if (el.hasAttribute('data-newtext')) {
+        o[el.name] = '';
+        o[el.name + '_new'] = el.getAttribute('data-newtext');
+        return;
+      }
       if (el.hasAttribute('data-date')) o[el.name] = C.parseDate(el.value) || C.parseDate(C.fmtDate(today()));
       else o[el.name] = el.value.trim ? el.value.trim() : el.value;
     });
@@ -396,7 +531,7 @@
     var vatDefault = C.num(db.settings.vatRate);
 
     var partyOpts = [['', '— اختر —']].concat(parties.map(function (p) { return [p.id, p.name]; }));
-    var itemOpts = [['', '— اختر الصنف —']].concat(items.map(function (i) { return [i.id, i.code + ' • ' + i.name]; }));
+    var itemOpts = [['', '— اختر الصنف —']].concat(items.map(function (i) { return [i.id, i.name]; }));
 
     var body = '<div class="grid2">' +
       fld('نوع الفاتورة', select('type', Object.keys(C.INV_TYPES).map(function (k) { return [k, C.INV_TYPES[k].label]; }), t)) +
@@ -510,8 +645,16 @@
         var f = readForm(root);
         var saleNow = f.type === 'sale' || f.type === 'sale_return';
         var lines = $$('.line-row', $('#lines', root)).map(function (row) {
-          var itemId = $('.liItem', row).value;
+          var itemSel = $('.liItem', row);
+          var itemId = itemSel.value;
+          var typed = itemSel.getAttribute('data-newtext') || '';
           var it = C.itemById(db, itemId);
+          if (!it && typed) {
+            if (saleNow) { $('#invErr', root).textContent = 'الصنف «' + typed + '» مش موجود في المخزون — ضيفه من شاشة المخزون الأول.'; return null; }
+            var uSel = $('.liUnit', row);
+            it = ensureItem(db, typed, uSel ? uSel.value : 'pc', 'other');
+            itemId = it ? it.id : '';
+          }
           var uEl = $('.liUnit', row);
           var u = uEl ? uEl.value : (it ? it.unit : 'pc');
           var price = C.num($('.liPrice', row).value);
@@ -523,11 +666,18 @@
             vat: C.num($('.liVat', row).value)
           };
         }).filter(function (l) { return l.itemId && l.qty; });
-        if (!f.partyId) { $('#invErr', root).textContent = 'اختر ' + (isSale ? 'العميل' : 'المورد'); return false; }
         if (!lines.length) { $('#invErr', root).textContent = 'ضيف صنف واحد على الأقل'; return false; }
+        // طرف مكتوب بإيده ومش في القايمة → يتعمل ونكمّل
+        if (!f.partyId && f.partyId_new) {
+          var np = ensureParty(db, f.partyId_new, saleNow ? 'customer' : 'supplier');
+          if (np) f.partyId = np.id;
+        }
+        if (!f.partyId) { $('#invErr', root).textContent = 'اختر ' + (isSale ? 'العميل' : 'المورد'); return false; }
+        var whId = f.wh;
+        if (!whId && f.wh_new) { var nw = ensureWarehouse(db, f.wh_new); if (nw) whId = nw.id; }
         var obj = {
           id: inv ? inv.id : null, no: inv ? inv.no : null, type: f.type, date: f.date,
-          wh: f.wh || C.defaultWhId(db),
+          wh: whId || C.defaultWhId(db),
           partyId: f.partyId, partyName: partyName(f.partyId), items: lines,
           discount: C.num($('#disc', root).value), notes: f.notes
         };
@@ -627,7 +777,9 @@
         if (dupName) { formErr(root, 'فيه صنف بنفس الاسم موجود بالفعل: «' + dupName.name + '» (كود ' + (dupName.code || '—') + '). عدّل الاسم أو افتح الصنف الموجود وعدّله.', 'الاسم مكرر'); return false; }
         var obj = it || { id: C.uid('it'), cost: 0, updatedAt: 1 };
         obj.code = f.code; obj.name = f.name; obj.cat = f.cat; obj.unit = C.unitCode(f.unit);
-        obj.wh = f.wh || C.defaultWhId(db);
+        var whSel = f.wh;
+        if (!whSel && f.wh_new) { var nw2 = ensureWarehouse(db, f.wh_new); if (nw2) whSel = nw2.id; }
+        obj.wh = whSel || C.defaultWhId(db);
         obj.salePrice = C.num(f.salePrice); obj.minQty = C.num(f.minQty);
         if (f.cost !== '' && f.cost !== undefined) obj.cost = C.num(f.cost);
         obj.updatedAt = Date.now();
@@ -998,6 +1150,15 @@
     openModal(e ? 'قيد ' + (e.no || '') : 'قيد جديد', body, {
       onSave: function (root) {
         var f = readForm(root);
+        var typedAcc = null;
+        $$('.jrow', root).forEach(function (row) {
+          var el = $('.jAcc', row);
+          if (!typedAcc && el && el.getAttribute('data-newtext')) typedAcc = el.getAttribute('data-newtext');
+        });
+        if (typedAcc) {
+          $('#jErr', root).textContent = 'الحساب «' + typedAcc + '» مش موجود في دليل الحسابات — ضيفه من شاشة دليل الحسابات الأول.';
+          return false;
+        }
         var lines = $$('.jrow', root).map(function (row) {
           return {
             account: $('.jAcc', row).value,
@@ -1717,8 +1878,18 @@
     openModal(r ? 'تعديل تركيبة' : 'تركيبة جديدة', body, {
       onSave: function (root) {
         var f = readForm(root);
+        if (!f.productId && f.productId_new) { var np3 = ensureItem(db, f.productId_new, 'pc', 'finished'); if (np3) f.productId = np3.id; }
         if (!f.productId) { $('#rErr', root).textContent = 'اختر المنتج النهائي'; return false; }
+        if (!f.oilItemId && f.oilItemId_new) { var no3 = ensureItem(db, f.oilItemId_new, 'g', 'oil'); if (no3) f.oilItemId = no3.id; }
+        if (!f.alcoholItemId && f.alcoholItemId_new) { var na3 = ensureItem(db, f.alcoholItemId_new, 'ml', 'alcohol'); if (na3) f.alcoholItemId = na3.id; }
         var items = $$('.rrow', root).map(function (row) {
+          var rsel = $('.rItem', row);
+          var rtyped = rsel.getAttribute('data-newtext') || '';
+          if (!rsel.value && rtyped) {
+            var uS = $('.rUnit', row);
+            var made = ensureItem(db, rtyped, uS ? uS.value : 'pc', 'other');
+            if (made) rsel.value = made.id;
+          }
           var it = C.itemById(db, $('.rItem', row).value);
           var uEl = $('.rUnit', row);
           var u = uEl ? uEl.value : (it ? it.unit : 'pc');

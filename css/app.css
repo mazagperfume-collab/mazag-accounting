@@ -120,6 +120,15 @@ table.tbl td.wrap { white-space: normal; }
 }
 .field input:focus, .field select:focus, .field textarea:focus { outline: 2px solid var(--gold-soft); border-color: var(--gold); }
 .field input[readonly] { background: #f7f5f0; }
+
+/* قايمة اختيار أو كتابة يدوي */
+.combo { position: relative; display: block; }
+.combo-in { width: 100%; }
+.combo-sel { display: none !important; }
+.combo-new { position: absolute; top: -7px; left: 8px; background: var(--gold); color: #14110c; font-size: 10.5px; font-weight: 800; padding: 1px 7px; border-radius: 999px; }
+.combo-new[hidden] { display: none; }
+.line-row .combo { width: 100%; }
+.line-row .combo-in { padding: 7px 6px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
 .hint { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
