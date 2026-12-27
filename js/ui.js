@@ -621,6 +621,10 @@
         if (!f.name) { toast('اكتب اسم الصنف', true); return false; }
         var dup = C.dupCode(db.items, f.code, it ? it.id : null);
         if (dup) { formErr(root, 'الكود ' + f.code + ' مستخدم بالفعل في الصنف «' + dup.name + '» — غيّر الكود عشان ميتعملش صنف مكرر.', 'كود الصنف مكرر'); return false; }
+        var dupName = db.items.filter(function (x) {
+          return x.id !== (it ? it.id : null) && C.normName(x.name) === C.normName(f.name);
+        })[0];
+        if (dupName) { formErr(root, 'فيه صنف بنفس الاسم موجود بالفعل: «' + dupName.name + '» (كود ' + (dupName.code || '—') + '). عدّل الاسم أو افتح الصنف الموجود وعدّله.', 'الاسم مكرر'); return false; }
         var obj = it || { id: C.uid('it'), cost: 0, updatedAt: 1 };
         obj.code = f.code; obj.name = f.name; obj.cat = f.cat; obj.unit = C.unitCode(f.unit);
         obj.wh = f.wh || C.defaultWhId(db);
@@ -742,7 +746,7 @@
         var f = readForm(root);
         if (!f.name) { toast('اكتب الاسم', true); return false; }
         var dupP = db.parties.filter(function (x) {
-          return x.id !== (p ? p.id : null) && x.name.trim() === f.name.trim() && x.type === f.type;
+          return x.id !== (p ? p.id : null) && C.normName(x.name) === C.normName(f.name) && x.type === f.type;
         })[0];
         if (dupP) { formErr(root, '«' + f.name + '» موجود بالفعل كـ' + (f.type === 'customer' ? 'عميل' : 'مورد') + ' — غيّر الاسم أو النوع.', 'الاسم مكرر'); return false; }
         var obj = p || { id: C.uid('pt'), updatedAt: 1 };

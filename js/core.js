@@ -196,6 +196,33 @@
     return (prefix || '') + year + '-' + String(k).padStart(4, '0');
   }
   function normCode(v) { return String(v == null ? '' : v).trim().toUpperCase(); }
+  // تطبيع اسم عربي/لاتيني للمقارنة: تشكيل، همزات، ى/ي، ة/ه، تطويل، مسافات، حالة الحروف
+  function normName(v) {
+    var t = String(v == null ? '' : v);
+    t = t.replace(/[\u064B-\u0652\u0670\u0640]/g, '');
+    t = t.replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي');
+    t = t.replace(/[\u200e\u200f\u061c]/g, '');
+    t = t.replace(/\s+/g, ' ').trim().toLowerCase();
+    return t;
+  }
+  // بيدور على الأصناف بالاسم بمراحل: حرفي → مطبّع → من غير «ال» → من غير مسافات
+  function findItemsByName(db, name) {
+    var raw = String(name == null ? '' : name).trim();
+    if (!raw) return { matches: [], tier: -1 };
+    var items = db.items || [];
+    var exact = items.filter(function (x) { return x.name === raw || x.code === raw; });
+    if (exact.length) return { matches: exact, tier: 0 };
+    var n = normName(raw);
+    var t1 = items.filter(function (x) { return normName(x.name) === n || normCode(x.code) === normCode(raw); });
+    if (t1.length) return { matches: t1, tier: 1 };
+    var s2 = n.replace(/^ال/, '');
+    var t2 = items.filter(function (x) { return normName(x.name).replace(/^ال/, '') === s2; });
+    if (t2.length) return { matches: t2, tier: 2 };
+    var s3 = n.replace(/ /g, '');
+    var t3 = items.filter(function (x) { return normName(x.name).replace(/ /g, '') === s3; });
+    if (t3.length) return { matches: t3, tier: 3 };
+    return { matches: [], tier: -1 };
+  }
   function dupCode(list, code, exceptId, key) {
     var c = normCode(code);
     if (!c) return null;
@@ -1004,7 +1031,7 @@
     toCSV: toCSV, parseCSV: parseCSV, dashboard: dashboard, inPeriod: inPeriod, byDateThenNo: byDateThenNo,
     defaultWarehouses: defaultWarehouses, warehouses: warehouses, whById: whById, defaultWhId: defaultWhId,
     whName: whName, whOfKind: whOfKind, stockByWh: stockByWh, whValue: whValue, WH_KINDS: WH_KINDS,
-    normCode: normCode, dupCode: dupCode,
+    normCode: normCode, dupCode: dupCode, normName: normName, findItemsByName: findItemsByName,
     saveTransfer: saveTransfer, deleteTransfer: deleteTransfer, finishProduction: finishProduction,
     UNITS: UNITS, unitCode: unitCode, unitLabel: unitLabel, unitFamily: unitFamily, unitFactor: unitFactor,
     unitsOf: unitsOf, toItemQty: toItemQty, toItemPrice: toItemPrice, qtyLabel: qtyLabel,

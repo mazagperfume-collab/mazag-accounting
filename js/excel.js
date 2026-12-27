@@ -88,28 +88,11 @@
   function unitOf(v, fallback) { var u = C.unitCode(v); return u || fallback || 'pc'; }
 
   /* ---------- مطابقة أسماء الأصناف بمرونة ---------- */
-  function normName(v) {
-    var t = String(v == null ? '' : v);
-    t = t.replace(/[\u064B-\u0652\u0670\u0640]/g, ''); // تشكيل + تطويل
-    t = t.replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي');
-    t = t.replace(/[\u200f\u200e]/g, '');
-    t = t.replace(/\s+/g, ' ').trim();
-    return t;
-  }
-  function stripAl(t) { return t.replace(/^ال/, ''); }
   function findItem(nameOrCode) {
-    var raw = String(nameOrCode == null ? '' : nameOrCode).trim();
-    if (!raw) return null;
-    var items = db().items;
-    var hit = items.filter(function (x) { return x.name === raw || x.code === raw; })[0];
-    if (hit) return { item: hit, fuzzy: false };
-    var n = normName(raw);
-    hit = items.filter(function (x) { return normName(x.name) === n || normName(x.code) === n; })[0];
-    if (hit) return { item: hit, fuzzy: true };
-    var s2 = stripAl(n);
-    hit = items.filter(function (x) { return stripAl(normName(x.name)) === s2; })[0];
-    if (hit) return { item: hit, fuzzy: true };
-    return null;
+    var r = C.findItemsByName(db(), nameOrCode);
+    if (!r.matches.length) return null;
+    if (r.matches.length > 1) return { ambiguous: r.matches, tier: r.tier };
+    return { item: r.matches[0], fuzzy: r.tier > 0 };
   }
 
   /* ---------- أصناف جديدة من الاستيراد ---------- */
@@ -477,11 +460,16 @@
           var itemName = cell(r, lh, ['الصنف', 'اسم الصنف']);
           if (!itemName) return;
           var found = findItem(itemName);
+          if (found && found.ambiguous) {
+            n.errors.push('السطر ' + (idx + 2) + ': فيه أكتر من صنف مطابق لـ «' + itemName + '» — ' +
+              found.ambiguous.map(function (x) { return x.name; }).join('، ') + '. اكتب الاسم بالظبط زي ما هو في المخزون.');
+            return;
+          }
           if (found) {
             if (found.fuzzy) matched.push(itemName + ' ← ' + found.item.name);
             return;
           }
-          var key = normName(itemName);
+          var key = C.normName(itemName);
           if (seenNames[key]) return;
           seenNames[key] = true;
           if (canCreate) {
@@ -504,6 +492,11 @@
           if (!no) return;
           var itemName = cell(r, lh, ['الصنف', 'اسم الصنف']);
           var f = findItem(itemName);
+          if (f && f.ambiguous) {
+            n.errors.push('السطر ' + (idx + 2) + ': فيه أكتر من صنف مطابق لـ «' + itemName + '» — ' +
+              f.ambiguous.map(function (x) { return x.name; }).join('، '));
+            return;
+          }
           var item = f && f.item;
           if (!item) { n.errors.push('السطر ' + (idx + 2) + ': صنف مش موجود — ' + itemName); return; }
           var unit = unitOf(cell(r, lh, ['الوحدة']), item.unit);
