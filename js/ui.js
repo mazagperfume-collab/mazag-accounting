@@ -541,7 +541,7 @@
       fld(isSale ? 'العميل' : 'المورد',
         '<div style="display:flex;gap:6px"><div style="flex:1">' + select('partyId', partyOpts, inv ? inv.partyId : '') + '</div>' +
         '<button class="btn sm" data-addparty="1">+ جديد</button></div>') +
-      '<div class="field"><label>الأصناف</label><div class="lines" id="lines"></div>' +
+      '<div class="field"><label>الأصناف</label><div class="hint" style="margin:-2px 0 4px">الصنف • الكمية • الوحدة • السعر • الضريبة %</div><div class="lines" id="lines"></div>' +
       '<button class="btn sm" id="addLine" style="margin-top:8px">+ سطر</button></div>' +
       '<div class="totbox">' +
       '<div class="row"><span>الإجمالي قبل الخصم</span><span id="tSub">0.00</span></div>' +

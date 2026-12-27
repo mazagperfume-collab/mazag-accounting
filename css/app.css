@@ -230,10 +230,14 @@ tr.total-row td { font-weight: 700; background: #faf8f3; }
 .line-row.inv select, .line-row.inv input { font-size: 12.5px; padding: 6px 4px; }
 /* على الموبايل: الصنف في سطر لوحده والكمية/الوحدة/السعر/الضريبة تحته */
 @media (max-width: 640px) {
-  .line-row.inv { grid-template-columns: 1fr 56px 60px 26px; row-gap: 4px; }
-  .line-row.inv .combo { grid-column: 1 / -1; }
-  .line-row.inv .combo-in { font-size: 13px; padding: 8px 6px; }
-  .line-row.inv .del { grid-column: 4; grid-row: 1; justify-self: end; }
+  .line-row.inv { grid-template-columns: 1fr 1fr 1fr 1fr 26px; row-gap: 5px; }
+  .line-row.inv > .combo { grid-column: 1 / 5; grid-row: 1; }
+  .line-row.inv > .combo:nth-of-type(2) { grid-column: 2; grid-row: 2; }
+  .line-row.inv > .combo-in { font-size: 13px; padding: 8px 6px; }
+  .line-row.inv > .del { grid-column: 5; grid-row: 1; justify-self: end; }
+  .line-row.inv > .liQty { grid-column: 1; grid-row: 2; }
+  .line-row.inv > .liPrice { grid-column: 3; grid-row: 2; }
+  .line-row.inv > .liVat { grid-column: 4; grid-row: 2; }
 }
 @media (min-width: 720px) {
   .line-row.inv { grid-template-columns: 1fr 64px 66px 84px 52px 30px; }
