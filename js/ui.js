@@ -174,11 +174,13 @@
     opts = opts || {};
     var wrap = document.createElement('div');
     wrap.className = 'modal';
-    wrap.innerHTML = '<div class="sheet"><div class="sheet-h"><h3>' + esc(title) + '</h3><button class="x" data-x>×</button></div>' +
-      '<div class="sheet-b">' + bodyHTML + '</div>' +
-      (opts.actions === false ? '' : '<div class="sheet-f">' +
+    var footer = opts.actions === false
+      ? (opts.noFooter ? '' : '<div class="sheet-f"><button class="btn" data-x data-close aria-label="إغلاق">إغلاق</button></div>')
+      : '<div class="sheet-f">' +
         '<button class="btn primary" data-ok>' + esc(opts.okText || 'حفظ') + '</button>' +
-        '<button class="btn" data-x>إلغاء</button></div>') + '</div>';
+        '<button class="btn" data-x data-close aria-label="إغلاق">إلغاء</button></div>';
+    wrap.innerHTML = '<div class="sheet"><div class="sheet-h"><h3>' + esc(title) + '</h3><button class="x close" data-x data-close aria-label="إغلاق" title="إغلاق">×</button></div>' +
+      '<div class="sheet-b">' + bodyHTML + '</div>' + footer + '</div>';
     document.body.appendChild(wrap);
     function close() { wrap.remove(); }
     wrap.addEventListener('click', function (e) {
@@ -190,7 +192,8 @@
     });
     if (opts.after) opts.after(wrap);
     var first = wrap.querySelector('input,select,textarea');
-    if (first && !opts.noFocus) setTimeout(function () { first.focus(); }, 60);
+    // التركيز التلقائي على اللاب بس: على الموبايل الكيبورد بيزقّ الفورم وزر الإغلاق يختفي
+    if (first && !opts.noFocus && window.innerWidth >= 720) setTimeout(function () { first.focus(); }, 60);
     return { el: wrap, close: close };
   }
   function confirmBox(msg, onYes, yesText) {
@@ -372,18 +375,42 @@
     }
   });
   /* قفل المودال: بنقفل على pointerdown كمان عشان اللمس على الموبايل ما يضيعش */
-  function closeNearestModal(el) {
-    var m = el && el.closest ? el.closest('.modal') : null;
-    if (m) { m.remove(); return true; }
-    return false;
+  function findCloseTarget(el) {
+    var node = el;
+    while (node && node !== document.body) {
+      if (node.nodeType === 1) {
+        var cls = ' ' + (node.getAttribute ? (node.getAttribute('class') || '') : '') + ' ';
+        var label = node.getAttribute ? (node.getAttribute('aria-label') || node.getAttribute('title') || '') : '';
+        if (node.hasAttribute && (node.hasAttribute('data-x') || node.hasAttribute('data-close'))) return node;
+        if (cls.indexOf(' close ') >= 0) return node;
+        if (label && /إغلاق|اغلاق|close/i.test(label)) return node;
+      }
+      node = node.parentNode;
+    }
+    return null;
   }
-  document.addEventListener('pointerdown', function (e) {
-    var x = e.target.closest && e.target.closest('[data-x]');
-    if (!x) return;
-    e.preventDefault();
-    e.stopPropagation();
-    closeNearestModal(x);
-  }, true);
+  /* مقفّل واحد على مستوى الصفحة: أي لمسة على × أو «إغلاق» أو [data-close] أو الخلفية تقفل المودال */
+  function handleClose(ev) {
+    var t = ev.target;
+    if (!t || t.nodeType !== 1) return;
+    var hit = findCloseTarget(t);
+    if (hit) {
+      var m = hit.closest ? hit.closest('.modal') : null;
+      if (m) {
+        if (ev.cancelable) ev.preventDefault();
+        ev.stopPropagation();
+        m.remove();
+      }
+      return;
+    }
+    if (t.classList && t.classList.contains('modal')) {
+      if (ev.cancelable) ev.preventDefault();
+      t.remove();
+    }
+  }
+  ['pointerdown', 'touchstart', 'click'].forEach(function (ev) {
+    document.addEventListener(ev, handleClose, true);
+  });
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' || e.key === 'Esc') {
       var m = $$('.modal').pop();
