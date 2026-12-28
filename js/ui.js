@@ -371,6 +371,25 @@
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     }
   });
+  /* قفل المودال: بنقفل على pointerdown كمان عشان اللمس على الموبايل ما يضيعش */
+  function closeNearestModal(el) {
+    var m = el && el.closest ? el.closest('.modal') : null;
+    if (m) { m.remove(); return true; }
+    return false;
+  }
+  document.addEventListener('pointerdown', function (e) {
+    var x = e.target.closest && e.target.closest('[data-x]');
+    if (!x) return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeNearestModal(x);
+  }, true);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' || e.key === 'Esc') {
+      var m = $$('.modal').pop();
+      if (m) m.remove();
+    }
+  });
   document.addEventListener('click', function (e) {
     var goBtn = e.target.closest && e.target.closest('[data-go]');
     if (goBtn) {

@@ -156,7 +156,7 @@ table.tbl td.wrap { white-space: normal; }
 @keyframes up { from { transform: translateY(18px); opacity: .6; } to { transform: none; opacity: 1; } }
 .sheet-h { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
 .sheet-h h3 { margin: 0; font-size: 16px; flex: 1; }
-.sheet-h .x { background: #f2efe8; border: none; width: 34px; height: 34px; border-radius: 10px; font-size: 18px; }
+.sheet-h .x { background: #f2efe8; border: none; width: 40px; height: 40px; border-radius: 12px; font-size: 20px; line-height: 1; touch-action: manipulation; cursor: pointer; }
 .sheet-f { display: flex; gap: 8px; margin-top: 12px; }
 .sheet-f .btn { flex: 1; justify-content: center; }
 
