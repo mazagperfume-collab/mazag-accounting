@@ -216,6 +216,207 @@
     main.addEventListener('click', handler);
   }
 
+  /* ---------- تحديد وحذف جماعي ---------- */
+  var SEL = {};
+  var BULK_KINDS = [
+    ['data-inv', 'inv'], ['data-item', 'item'], ['data-party', 'party'], ['data-pay-row', 'pay'],
+    ['data-entry', 'entry'], ['data-acc', 'acc'], ['data-recipe', 'rec'], ['data-prod', 'prod'], ['data-tr', 'tr']
+  ];
+  var BULK_LABEL = {
+    inv: 'فاتورة', item: 'صنف', party: 'طرف', pay: 'حركة خزينة', entry: 'قيد',
+    acc: 'حساب', rec: 'تركيبة', prod: 'أمر تصنيع', tr: 'تحويل'
+  };
+  function selState(key) { SEL[key] = SEL[key] || {}; return SEL[key]; }
+  function selIds(key) {
+    var st = selState(key);
+    return Object.keys(st).filter(function (k) { return st[k]; });
+  }
+  function bulkKindOf(tbl) {
+    var row = tbl.querySelector('tbody tr');
+    if (!row) return null;
+    for (var i = 0; i < BULK_KINDS.length; i++) {
+      if (row.hasAttribute(BULK_KINDS[i][0])) return { attr: BULK_KINDS[i][0], key: BULK_KINDS[i][1] };
+    }
+    return null;
+  }
+  /* بيضيف عمود تحديد + شريط «تحديد الكل / حذف المحدد» لأي جدول في الشاشة */
+  function upgradeTables(root) {
+    $$('table.tbl', root).forEach(function (tbl) {
+      if (tbl.getAttribute('data-bulk-done')) return;
+      var kind = bulkKindOf(tbl);
+      if (!kind) return;
+      tbl.setAttribute('data-bulk-done', '1');
+      var key = kind.key, st = selState(key);
+      var rows = $$('tbody tr', tbl).filter(function (tr) { return tr.hasAttribute(kind.attr); });
+      rows.forEach(function (tr) {
+        var id = tr.getAttribute(kind.attr);
+        var td = document.createElement('td');
+        td.className = 'selcol';
+        td.innerHTML = '<input type="checkbox" class="selbox" data-sel="' + esc(key) + '" data-id="' + esc(id) + '"' + (st[id] ? ' checked' : '') + '>';
+        tr.insertBefore(td, tr.firstChild);
+      });
+      var headRow = tbl.querySelector('thead tr');
+      if (headRow) {
+        var th = document.createElement('th');
+        th.className = 'selcol';
+        th.innerHTML = '<input type="checkbox" class="selall" data-sel="' + esc(key) + '">';
+        headRow.insertBefore(th, headRow.firstChild);
+      }
+      var n = rows.filter(function (tr) { return st[tr.getAttribute(kind.attr)]; }).length;
+      var bar = document.createElement('div');
+      bar.className = 'selbar';
+      bar.innerHTML = '<label class="selallwrap"><input type="checkbox" class="selall" data-sel="' + esc(key) + '"> تحديد الكل (' + rows.length + ')</label>' +
+        '<span class="grow"></span>' +
+        '<button class="btn sm danger" data-bulkdel="' + esc(key) + '"' + (n ? '' : ' disabled') + '>حذف المحدد (' + n + ')</button>';
+      var wrap = tbl.closest('.tbl-wrap') || tbl;
+      wrap.parentNode.insertBefore(bar, wrap);
+      refreshSel(key);
+    });
+  }
+  function refreshSel(key) {
+    var n = selIds(key).length;
+    $$('[data-bulkdel="' + key + '"]').forEach(function (b) {
+      b.textContent = 'حذف المحدد (' + n + ')';
+      b.disabled = !n;
+    });
+    $$('.selall[data-sel="' + key + '"]').forEach(function (el) {
+      var scope = el.closest('.card') || el.closest('.sheet') || document;
+      var boxes = $$('.selbox[data-sel="' + key + '"]', scope);
+      el.checked = !!boxes.length && boxes.every(function (b) { return b.checked; });
+    });
+  }
+  /* نسخة احتياطية تلقائية قبل أي حذف */
+  var BACKUP_KEY = 'mazag_acc_backups';
+  function backupNow(label) {
+    var when = new Date();
+    var stamp = when.toLocaleString('ar-EG');
+    try {
+      var list = [];
+      try { list = JSON.parse(localStorage.getItem(BACKUP_KEY) || '[]'); } catch (e) { list = []; }
+      var rec = { at: when.toISOString(), label: label || '', data: JSON.stringify(App.db) };
+      list.unshift(rec);
+      while (list.length > 3) list.pop();
+      var saved = false;
+      for (var tries = 0; tries < 4 && !saved; tries++) {
+        try { localStorage.setItem(BACKUP_KEY, JSON.stringify(list)); saved = true; }
+        catch (e) { list.pop(); if (!list.length) break; }
+      }
+      return saved ? stamp : 'تعذّر الحفظ المحلي (المساحة مليانة)';
+    } catch (e) { return 'تعذّر الحفظ المحلي'; }
+  }
+  App.backupNow = backupNow;
+  function lastBackups() {
+    try { return JSON.parse(localStorage.getItem(BACKUP_KEY) || '[]'); } catch (e) { return []; }
+  }
+  App.lastBackups = lastBackups;
+  /* حذف سجل واحد وإرجاع اللي اتأثر */
+  function delRecord(key, id) {
+    var db = App.db;
+    var movesBefore = db.moves.slice();
+    var entriesBefore = (db.entries || []).length;
+    if (key === 'inv') {
+      if (!db.invoices.some(function (x) { return x.id === id; })) return { skip: true };
+      C.deleteInvoice(db, id);
+    } else if (key === 'item') {
+      if (!C.itemById(db, id)) return { skip: true };
+      db.items = db.items.filter(function (x) { return x.id !== id; });
+      C.tomb(db, 'items', id);
+      db.moves = db.moves.filter(function (m) { return m.itemId !== id; });
+    } else if (key === 'party') {
+      var used = db.invoices.some(function (i) { return i.partyId === id; }) ||
+        (db.payments || []).some(function (p) { return p.partyId === id; });
+      if (used) return { error: 'الطرف عليه فواتير أو حركات — ما اتحذفش' };
+      db.parties = db.parties.filter(function (x) { return x.id !== id; });
+      C.tomb(db, 'parties', id);
+    } else if (key === 'pay') {
+      if (!(db.payments || []).some(function (x) { return x.id === id; })) return { skip: true };
+      C.deletePayment(db, id);
+    } else if (key === 'entry') {
+      var en = (db.entries || []).filter(function (x) { return x.id === id; })[0];
+      if (!en) return { skip: true };
+      if (en.source) return { error: 'القيد ' + (en.no || '') + ' آلي مرتبط بفاتورة أو تصنيع — اتحذف من أصله' };
+      db.entries = db.entries.filter(function (x) { return x.id !== id; });
+      C.tomb(db, 'entries', id);
+    } else if (key === 'acc') {
+      var acc = (db.accounts || []).filter(function (x) { return x.id === id || x.code === id; })[0];
+      if (!acc) return { skip: true };
+      var usedAcc = (db.entries || []).some(function (e) {
+        return (e.lines || []).some(function (l) { return l.account === acc.code; });
+      });
+      if (usedAcc) return { error: 'الحساب ' + acc.code + ' عليه حركات — ما اتحذفش' };
+      db.accounts = db.accounts.filter(function (x) { return x !== acc; });
+    } else if (key === 'rec') {
+      if (!(db.recipes || []).some(function (x) { return x.id === id; })) return { skip: true };
+      db.recipes = db.recipes.filter(function (x) { return x.id !== id; });
+      C.tomb(db, 'recipes', id);
+    } else if (key === 'prod') {
+      if (!(db.productions || []).some(function (x) { return x.id === id; })) return { skip: true };
+      C.deleteProduction(db, id);
+    } else if (key === 'tr') {
+      if (!(db.transfers || []).some(function (x) { return x.id === id; })) return { skip: true };
+      C.deleteTransfer(db, id);
+    }
+    var afterIds = {};
+    db.moves.forEach(function (m) { afterIds[m.id] = 1; });
+    var removedMoves = 0, qtySum = 0;
+    movesBefore.forEach(function (m) {
+      if (!afterIds[m.id]) { removedMoves++; qtySum += Math.abs(C.num(m.qty)); }
+    });
+    return {
+      moves: removedMoves, qty: Math.round(qtySum * 1000) / 1000,
+      entries: entriesBefore - (db.entries || []).length
+    };
+  }
+  function bulkDelete(key) {
+    var ids = selIds(key);
+    if (!ids.length) { toast('مفيش سجل محدد', true); return; }
+    var label = BULK_LABEL[key] || 'سجل';
+    confirmBox('هيتشال ' + ids.length + ' ' + label + ' نهائي، وهتترجّع أرصدة المخزون والقيود المرتبطة بيهم.<br>التطبيق هيعمل نسخة احتياطية تلقائية الأول.', function () {
+      var bk = backupNow('قبل حذف ' + ids.length + ' ' + label);
+      var okN = 0, moves = 0, qty = 0, entries = 0, errs = [];
+      ids.forEach(function (id) {
+        var r = delRecord(key, id);
+        if (r && r.error) { errs.push(r.error); return; }
+        if (r && r.skip) return;
+        okN++; moves += r.moves || 0; qty += r.qty || 0; entries += r.entries || 0;
+      });
+      SEL[key] = {};
+      save();
+      var msg = 'اتحذف ' + okN + ' ' + label + '.';
+      if (moves) msg += '\nحركات مخزون اتشالت: ' + moves + ' — رجع للمخزن ' + C.qty(qty) + ' إجمالًا.';
+      if (entries) msg += '\nقيود محاسبية اتشالت: ' + entries + '.';
+      if (errs.length) msg += '\nمتحذفش ' + errs.length + ': ' + errs.slice(0, 4).join(' — ');
+      msg += '\nنسخة احتياطية قبل الحذف: ' + bk;
+      alertPanel('نتيجة الحذف', msg);
+      toast('اتحذف ' + okN + ' ' + label);
+    }, 'تأكيد الحذف');
+  }
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    if (t.classList && (t.classList.contains('selbox') || t.classList.contains('selall'))) { e.stopPropagation(); return; }
+    var bd = t.closest && t.closest('[data-bulkdel]');
+    if (bd) { e.preventDefault(); e.stopPropagation(); bulkDelete(bd.getAttribute('data-bulkdel')); }
+  }, true);
+  document.addEventListener('change', function (e) {
+    var t = e.target;
+    if (!t.classList) return;
+    if (t.classList.contains('selbox')) {
+      var k = t.getAttribute('data-sel'), id = t.getAttribute('data-id');
+      var st = selState(k);
+      if (t.checked) st[id] = true; else delete st[id];
+      refreshSel(k);
+    } else if (t.classList.contains('selall')) {
+      var k2 = t.getAttribute('data-sel');
+      var scope = t.closest('.card') || t.closest('.sheet') || document;
+      var st2 = selState(k2);
+      $$('.selbox[data-sel="' + k2 + '"]', scope).forEach(function (b) {
+        b.checked = t.checked;
+        if (t.checked) st2[b.getAttribute('data-id')] = true; else delete st2[b.getAttribute('data-id')];
+      });
+      refreshSel(k2);
+    }
+  });
+
   /* ---------- التنقل ---------- */
   var ROUTES = {
     dash: renderDash, invoices: renderInvoices, items: renderItems, parties: renderParties,
@@ -233,6 +434,7 @@
     var main = $('#main');
     main.innerHTML = '';
     try { fn(main, parts.slice(1)); } catch (e) { console.error(e); main.innerHTML = '<div class="card"><div class="card-b err">حصل خطأ في العرض: ' + esc(e.message) + '</div></div>'; }
+    try { upgradeTables(main); } catch (e) { console.warn('bulk tables', e); }
     window.scrollTo(0, 0);
     updateSyncBadge();
   }

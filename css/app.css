@@ -300,3 +300,11 @@ tr.total-row td { font-weight: 700; background: #faf8f3; }
 .hist-d { color: var(--muted); font-variant-numeric: tabular-nums; flex: 0 0 auto; }
 .hist-t { font-weight: 700; flex: 0 0 auto; }
 .hist-n { color: var(--ink-2); }
+
+/* تحديد جماعي */
+.selbar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); background: #faf8f3; font-size: 12.5px; }
+.selbar .grow { flex: 1; }
+.selallwrap { display: flex; align-items: center; gap: 6px; font-weight: 700; color: var(--ink-2); }
+.selcol { width: 34px; text-align: center !important; }
+.selcol input { width: 18px; height: 18px; accent-color: #b08a2e; }
+.selbar .btn[disabled] { opacity: .45; }
