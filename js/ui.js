@@ -1000,13 +1000,17 @@
       ? 'مفيش أصناف من نوع «' + esc(wh && wh.kind ? (C.WH_KINDS[wh.kind] || '') : '') + '» — ضيف صنف واختار نوعه صح عشان يظهر في المخزن ده'
       : 'مفيش أصناف — ضيف الزيوت والزجاجات والكحول والمنتج النهائي';
     html += '<div class="card"><div class="card-b tight">' + (list.length ?
-      '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الكود</th><th>الصنف</th><th class="hide-sm">النوع</th><th class="num">' + (whId ? 'رصيد المخزن' : 'المخزون') + '</th><th class="num">التكلفة</th><th class="num hide-sm">القيمة</th></tr></thead><tbody>' +
+      '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الكود</th><th>الصنف</th><th class="hide-sm">النوع</th><th class="num">وارد</th><th class="num">صادر</th><th class="num">الرصيد</th><th class="num hide-sm">التكلفة</th><th class="num hide-sm">القيمة</th></tr></thead><tbody>' +
       list.map(function (i) {
-        var q = C.stockOf(db, i.id, whId);
+        var io = C.stockInOut(db, i.id, whId);
+        var q = io.balance;
         return '<tr data-item="' + i.id + '"><td>' + esc(i.code || '') + '</td><td>' + esc(i.name) +
           (C.num(i.minQty) > 0 && q <= C.num(i.minQty) ? ' <span class="pill ret">تحت الحد</span>' : '') +
           '</td><td class="hide-sm">' + esc((C.ITEM_CATS.find(function (c) { return c[0] === i.cat; }) || ['', 'أخرى'])[1]) + '</td>' +
-          '<td class="num">' + C.qty(q) + ' ' + esc(C.unitLabel(i.unit)) + '</td><td class="num">' + money(i.cost) + '</td>' +
+          '<td class="num" style="color:var(--green)">' + C.qty(io.inQ) + '</td>' +
+          '<td class="num" style="color:var(--red)">' + C.qty(io.outQ) + '</td>' +
+          '<td class="num"><b>' + C.qty(q) + '</b> <span style="font-size:10.5px;color:var(--muted)">' + esc(C.unitLabel(i.unit)) + '</span></td>' +
+          '<td class="num hide-sm">' + money(i.cost) + '</td>' +
           '<td class="num hide-sm">' + money(q * C.num(i.cost)) + '</td></tr>';
       }).join('') + '</tbody></table></div>' : '<div class="empty">' + emptyMsg + '</div>') +
       '</div></div>';

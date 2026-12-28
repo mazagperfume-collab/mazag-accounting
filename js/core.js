@@ -6,7 +6,7 @@
   'use strict';
 
   /* رقم إصدار التطبيق — بيتحدث مع كل نشر (نفس رقم الكاش في sw.js و?v= في index.html) */
-  var APP_VERSION = '1.9.14';
+  var APP_VERSION = '1.9.15';
 
   /* ---------- أدوات عامة ---------- */
   function uid(p) {
@@ -593,6 +593,18 @@
     });
     return Math.round(q * 1000) / 1000;
   }
+  /* وارد / صادر / رصيد لصنف (في مخزن معين أو الكل) — محسوبين من الحركات الفعلية */
+  function stockInOut(db, itemId, whId) {
+    var inQ = 0, outQ = 0;
+    (db.moves || []).forEach(function (m) {
+      if (m.itemId !== itemId) return;
+      if (whId && (m.wh || defaultWhId(db)) !== whId) return;
+      var q = num(m.qty);
+      if (q > 0) inQ += q; else outQ += -q;
+    });
+    var r3 = function (v) { return Math.round(v * 1000) / 1000; };
+    return { inQ: r3(inQ), outQ: r3(outQ), balance: r3(inQ - outQ) };
+  }
   function stockByWh(db, itemId) {
     var out = {};
     warehouses(db).forEach(function (w) { out[w.id] = 0; });
@@ -1156,7 +1168,7 @@
     savePayment: savePayment, deletePayment: deletePayment, vatReport: vatReport,
     VERSION: APP_VERSION, toCSV: toCSV, parseCSV: parseCSV, dashboard: dashboard, inPeriod: inPeriod, byDateThenNo: byDateThenNo,
     defaultWarehouses: defaultWarehouses, warehouses: warehouses, whById: whById, defaultWhId: defaultWhId,
-    whName: whName, whCode: whCode, whOfKind: whOfKind, stockByWh: stockByWh, whValue: whValue, WH_KINDS: WH_KINDS,
+    whName: whName, whCode: whCode, whOfKind: whOfKind, stockByWh: stockByWh, stockInOut: stockInOut, whValue: whValue, WH_KINDS: WH_KINDS,
     tomb: tomb, whSetQty: whSetQty, whCats: whCats, whAllowsItem: whAllowsItem, WH_CATS: WH_CATS,
     normCode: normCode, dupCode: dupCode, normName: normName, findItemsByName: findItemsByName,
     saveTransfer: saveTransfer, deleteTransfer: deleteTransfer, finishProduction: finishProduction,

@@ -151,14 +151,15 @@
       // لو فيه مخزن مختار في شاشة المخزون، بنصدّر أصناف المخزن ده برصيده هو بس
       var wf = window.App && window.App.whFilter ? window.App.whFilter : null;
       var w = wf ? C.whById(db(), wf) : null;
-      var aoa = [['الكود', 'الاسم', 'النوع', 'الوحدة', 'التكلفة', 'سعر البيع', 'الحد الأدنى', 'المخزن', wf ? 'رصيد المخزن' : 'المخزون', 'القيمة']];
+      var aoa = [['الكود', 'الاسم', 'النوع', 'الوحدة', 'التكلفة', 'سعر البيع', 'الحد الأدنى', 'المخزن', 'وارد', 'صادر', wf ? 'رصيد المخزن' : 'الرصيد', 'القيمة']];
       db().items.forEach(function (i) {
-        var q = C.stockOf(db(), i.id, wf || null);
+        var io = C.stockInOut(db(), i.id, wf || null);
+        var q = io.balance;
         if (wf && !C.whAllowsItem(db(), wf, i)) return; // المخزن بيصدّر أصنافه هو بس (بالرصيد أو من غيره)
-        aoa.push([i.code || '', i.name, CAT_AR[i.cat] || 'أخرى', C.unitLabel(i.unit), C.num(i.cost), C.num(i.salePrice), C.num(i.minQty), wf ? ((w && w.code ? w.code + ' • ' : '') + (w ? w.name : '')) : C.whName(db(), i.wh), q, C.r2(q * C.num(i.cost))]);
+        aoa.push([i.code || '', i.name, CAT_AR[i.cat] || 'أخرى', C.unitLabel(i.unit), C.num(i.cost), C.num(i.salePrice), C.num(i.minQty), wf ? ((w && w.code ? w.code + ' • ' : '') + (w ? w.name : '')) : C.whName(db(), i.wh), io.inQ, io.outQ, q, C.r2(q * C.num(i.cost))]);
       });
       var nm = wf ? ('أصناف ' + ((w && w.code ? w.code + ' ' : '') + (w ? w.name : ''))).slice(0, 31) : 'الأصناف';
-      return [{ name: nm, aoa: aoa, widths: [12, 32, 12, 10, 12, 12, 12, 20, 14, 14] }];
+      return [{ name: nm, aoa: aoa, widths: [12, 32, 12, 10, 12, 12, 12, 20, 10, 10, 14, 14] }];
     },
     template: function () {
       return [{ name: 'الأصناف', aoa: [
@@ -724,11 +725,11 @@
   SPECS.wh_stock = {
     title: 'أرصدة المخزن',
     exportSheets: function () {
-      var aoa = [['الكود', 'الصنف', 'الوحدة', 'الكمية', 'التكلفة', 'القيمة']];
+      var aoa = [['الكود', 'الصنف', 'الوحدة', 'وارد', 'صادر', 'الرصيد', 'التكلفة', 'القيمة']];
       db().items.forEach(function (i) {
-        var q = C.stockOf(db(), i.id, whTarget);
+        var io = C.stockInOut(db(), i.id, whTarget);
         if (!C.whAllowsItem(db(), whTarget, i)) return; // أصناف المخزن من نوعه بس (وإن كان رصيدها صفر)
-        aoa.push([i.code || '', i.name, C.unitLabel(i.unit), C.num(q), C.num(i.cost), C.r2(q * C.num(i.cost))]);
+        aoa.push([i.code || '', i.name, C.unitLabel(i.unit), io.inQ, io.outQ, io.balance, C.num(i.cost), C.r2(io.balance * C.num(i.cost))]);
       });
       return [{ name: ('أرصدة ' + whLabel()).slice(0, 31), aoa: aoa, widths: [12, 32, 10, 12, 12, 14] }];
     },
