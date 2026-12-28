@@ -6,7 +6,7 @@
   'use strict';
 
   /* رقم إصدار التطبيق — بيتحدث مع كل نشر (نفس رقم الكاش في sw.js و?v= في index.html) */
-  var APP_VERSION = '1.9.21';
+  var APP_VERSION = '1.9.22';
 
   /* ---------- أدوات عامة ---------- */
   function uid(p) {
@@ -365,6 +365,7 @@
     pr.status = 'done';
     pr.doneWh = target;
     pr.doneAt = todayISO();
+    pr.history = (pr.history || []).concat([{ at: Date.now(), action: 'finish', note: 'استلام ونقل إلى ' + (whName(db, target) || '') }]);
     pr.updatedAt = Date.now();
     return { production: pr };
   }
@@ -1100,8 +1101,27 @@
     var outQty = num(prod.qty);
     if (outQty <= 0) return { error: 'اكتب الكمية المطلوبة' };
     var waste = prod.wastePct !== undefined && prod.wastePct !== '' ? num(prod.wastePct) : num(recipe.wastePct);
+
+    // تعديل أمر موجود: بنشيل حركاته وقيده الأول عشان ما يتكرروش، وبترجع لو الفحص فشل
+    var old = null, backupMoves = [], backupEntries = [];
+    if (prod.id) {
+      old = (db.productions || []).filter(function (x) { return x.id === prod.id; })[0] || null;
+      if (old) {
+        backupMoves = db.moves.filter(function (m) { return m.source === prod.id || m.source === prod.id + '_fin'; });
+        backupEntries = (db.entries || []).filter(function (e) { return e.source && e.source.type === 'production' && e.source.id === prod.id; });
+        db.moves = db.moves.filter(function (m) { return m.source !== prod.id && m.source !== prod.id + '_fin'; });
+        removeEntriesBySource(db, 'production', prod.id);
+      }
+    }
+    function restoreOld() {
+      if (!old) return;
+      db.moves = db.moves.concat(backupMoves);
+      db.entries = db.entries.concat(backupEntries);
+    }
+
     var chk = productionCheck(db, recipe, outQty, waste);
     if (!chk.ok) {
+      restoreOld();
       var msg = chk.shortages.map(function (s) {
         var it = itemById(db, s.itemId) || {};
         return s.name + ': ناقص ' + qty(s.short) + ' ' + unitLabel(it.unit) + ' (المطلوب ' + qty(s.need) + '، المتاح ' + qty(s.have) + ')';
@@ -1109,7 +1129,7 @@
       return { error: 'المخزون مش كافي: ' + msg, shortages: chk.shortages };
     }
     var product = itemById(db, recipe.productId);
-    if (!product) return { error: 'المنتج النهائي مش موجود في المخزون' };
+    if (!product) { restoreOld(); return { error: 'المنتج النهائي مش موجود في المخزون' }; }
 
     prod.id = prod.id || uid('prd');
     prod.no = prod.no || nextNo(db, 'production', 'PRD');
@@ -1121,9 +1141,9 @@
     prod.unitCost = chk.unitCost;
     prod.productId = product.id;
 
-    // إزالة أي أثر قديم لنفس الأمر
+    // إزالة أي أثر قديم لنفس الأمر (لو لسه موجود)
     removeEntriesBySource(db, 'production', prod.id);
-    db.moves = db.moves.filter(function (m) { return m.source !== prod.id; });
+    db.moves = db.moves.filter(function (m) { return m.source !== prod.id && m.source !== prod.id + '_fin'; });
 
     var lines = [];
     var credits = {};
@@ -1139,6 +1159,12 @@
       credits[acc] = r2((credits[acc] || 0) + n.line);
     });
 
+    // أمر كان مستلم خلاص: يفضل في نفس مخزن الاستلام حتى لو اتعدل
+    if (old && old.status === 'done' && old.doneWh && (!prod.wh || prod.wh === whOfKind(db, 'wip'))) {
+      prod.wh = old.doneWh;
+      prod.doneWh = old.doneWh;
+      prod.doneAt = old.doneAt || prod.doneAt;
+    }
     var before = stockOf(db, product.id);
     var newCost = r2((Math.max(before, 0) * num(product.cost) + outQty * chk.unitCost) / (Math.max(before, 0) + outQty));
     prod.wh = prod.wh || whOfKind(db, 'finished');
@@ -1164,6 +1190,19 @@
     if (err) return { error: err };
     addEntry(db, e);
 
+    // سجل بسيط: إيه اللي اتغير في الأمر
+    prod.history = (old && old.history) ? old.history.slice() : (prod.history || []);
+    if (old) {
+      var ch = [];
+      if (num(old.qty) !== outQty) ch.push('الكمية: ' + qty(old.qty) + ' ← ' + qty(outQty));
+      if (old.date !== prod.date) ch.push('التاريخ: ' + fmtDate(old.date) + ' ← ' + fmtDate(prod.date));
+      if ((old.recipeId || '') !== (prod.recipeId || '')) ch.push('التركيبة اتغيرت');
+      if (num(old.wastePct) !== num(waste)) ch.push('الهالك: ' + qty(old.wastePct) + '% ← ' + qty(waste) + '%');
+      if ((old.wh || '') !== (prod.wh || '')) ch.push('المخزن: ' + (whName(db, old.wh) || '—') + ' ← ' + (whName(db, prod.wh) || '—'));
+      prod.history.push({ at: Date.now(), action: 'edit', note: ch.length ? ch.join(' • ') : 'إعادة حفظ بدون تغيير' });
+    } else {
+      prod.history.push({ at: Date.now(), action: 'create', note: 'إنشاء الأمر — ' + qty(outQty) + ' ' + unitLabel(product.unit) });
+    }
     var idx = (db.productions || []).findIndex(function (x) { return x.id === prod.id; });
     db.productions = db.productions || [];
     if (idx >= 0) db.productions[idx] = prod; else db.productions.push(prod);
@@ -1172,7 +1211,7 @@
 
   function deleteProduction(db, id) {
     removeEntriesBySource(db, 'production', id);
-    db.moves = db.moves.filter(function (m) { return m.source !== id; });
+    db.moves = db.moves.filter(function (m) { return m.source !== id && m.source !== id + '_fin'; });
     db.productions = (db.productions || []).filter(function (p) { return p.id !== id; });
     tomb(db, 'productions', id);
   }

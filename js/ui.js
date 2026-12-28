@@ -2310,7 +2310,8 @@
           var wip = pr.status === 'wip';
           return '<tr data-prod="' + pr.id + '"><td>' + esc(pr.no) + '</td><td>' + C.fmtDate(pr.date) + '</td>' +
             '<td class="wrap">' + (r.code ? '<b style="font-size:11px;color:var(--muted)">' + esc(r.code) + '</b> ' : '') + esc(r.name || '—') + '</td><td class="num">' + C.qty(pr.qty) + ' ' + esc(C.unitLabel(p.unit)) + '</td>' +
-            '<td><span class="pill ' + (wip ? 'red' : 'gray') + '">' + (wip ? 'تحت التشغيل' : 'تم') + '</span></td>' +
+            '<td><span class="pill ' + (wip ? 'red' : 'gray') + '">' + (wip ? 'تحت التشغيل' : 'تم') + '</span>' +
+            ((pr.history || []).some(function (h) { return h.action === 'edit'; }) ? ' <span class="pill ret">معدّل</span>' : '') + '</td>' +
             '<td class="num hide-sm">' + money(pr.unitCost) + '</td><td class="num hide-sm">' + money(pr.totalCost) + '</td></tr>';
         }).join('') + '</tbody></table></div>' : '<div class="empty">مفيش أوامر تصنيع</div>') + '</div></div>';
     }
@@ -2645,7 +2646,8 @@
     var recOpts = recs.map(function (r) {
       return [r.id, r.name + ' — ' + money(C.recipeCost(db, r).unitCost) + ' للوحدة', r.code || ''];
     });
-    var body = fld('رقم أمر التصنيع', autoInput('no', pr ? pr.no : C.peekNo(db, 'production', 'PRD')), 'بيتولّد تلقائي') +
+    var body = (pr ? '<div class="hint" style="background:#faf8f3;border:1px solid var(--line);border-radius:10px;padding:8px;margin-bottom:10px">تعديل أمر منفّذ: التطبيق هيشيل حركاته القديمة (الخامات والمنتج النهائي والقيد) ويسجلها من جديد بالكمية والتاريخ الجديد — من غير أي تكرار.</div>' : '') +
+      fld('رقم أمر التصنيع', autoInput('no', pr ? pr.no : C.peekNo(db, 'production', 'PRD')), 'بيتولّد تلقائي') +
       fld('التركيبة', select('recipeId', recOpts, pr ? pr.recipeId : '')) +
       '<div class="grid2">' +
       fld('الكمية المطلوبة', input('qty', pr ? pr.qty : 1, { num: true }), 'عدد الوحدات النهائية') +
@@ -2671,7 +2673,7 @@
         var res = C.saveProduction(db, obj);
         if (res.error) { $('#prErr', root).textContent = res.error; return false; }
         save();
-        toast('اتعمل أمر التصنيع ' + res.production.no + ' — تكلفة الوحدة ' + money(res.production.unitCost));
+        toast((pr ? 'اتعدّل أمر التصنيع ' : 'اتعمل أمر التصنيع ') + res.production.no + ' — تكلفة الوحدة ' + money(res.production.unitCost));
       },
       after: function (root) {
         function preview() {
@@ -2721,7 +2723,14 @@
       (pr.status === 'wip' ? ' • <b style="color:var(--red)">تحت التشغيل</b>' : ' • تم') + '</div></div>' +
       '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>المكوّن</th><th class="num">المستهلك</th><th class="num">التكلفة</th></tr></thead><tbody>' + rows + '</tbody>' +
       '<tfoot><tr><td>الإجمالي</td><td class="num">' + money(pr.totalCost) + '</td><td class="num">' + money(pr.unitCost) + ' / وحدة</td></tr></tfoot></table></div>' +
-      '<div class="btn-row" style="margin-top:12px"><button class="btn primary" data-print>طباعة أمر التصنيع</button>' +
+      ((pr.history && pr.history.length) ? '<div class="sec">سجل الأمر</div><div class="hist">' + pr.history.map(function (h) {
+        return '<div class="hist-row"><span class="hist-d">' + C.fmtDate(new Date(h.at).toISOString().slice(0, 10)) + '</span>' +
+          '<span class="hist-t">' + esc(h.action === 'edit' ? 'تعديل' : h.action === 'finish' ? 'استلام' : 'إنشاء') + '</span>' +
+          '<span class="hist-n">' + esc(h.note || '') + '</span></div>';
+      }).join('') + '</div>' : '') +
+      '<div class="btn-row" style="margin-top:12px">' +
+      '<button class="btn gold" data-edit>تعديل الأمر</button>' +
+      '<button class="btn" data-print>طباعة أمر التصنيع</button>' +
       (pr.status === 'wip' ? '<button class="btn gold" data-finish>استلام ونقل للمنتجات التامة</button>' : '') +
       '<button class="btn danger" data-del>حذف الأمر</button></div>';
     var prodModal = openModal('أمر تصنيع ' + pr.no, body, {
@@ -2739,6 +2748,10 @@
               '</tbody><tfoot><tr><th colspan="3">إجمالي تكلفة الدفعة</th><th class="num">' + money(pr.totalCost) + '</th></tr>' +
               '<tr><th colspan="3">تكلفة الوحدة</th><th class="num">' + money(pr.unitCost) + '</th></tr></tfoot></table>' +
               '<div class="sign"><span>أمين المخزن: ................</span><span>المسؤول: ................</span></div>');
+          }
+          if (e.target.hasAttribute('data-edit')) {
+            prodModal.close();
+            openProduction(pr.id);
           }
           if (e.target.hasAttribute('data-finish')) {
             confirmBox('استلام ' + C.qty(pr.qty) + ' من ' + esc(C.whName(db, pr.wh)) + ' ونقلهم لمخزن المنتجات التامة؟', function () {
