@@ -6,7 +6,7 @@
   'use strict';
 
   /* رقم إصدار التطبيق — بيتحدث مع كل نشر (نفس رقم الكاش في sw.js و?v= في index.html) */
-  var APP_VERSION = '1.9.15';
+  var APP_VERSION = '1.9.16';
 
   /* ---------- أدوات عامة ---------- */
   function uid(p) {
@@ -970,13 +970,28 @@
     return rc.rows.map(function (r) {
       var it = itemById(db, r.itemId) || {};
       var need = Math.round(r.qty * factor * w * 1000) / 1000;
-      var have = stockOf(db, r.itemId, it.wh || null);
+      // المتاح = إجمالي رصيد الصنف في كل المخازن (المكوّن ممكن يكون في أي مخزن)
+      var have = stockOf(db, r.itemId);
       return {
         itemId: r.itemId, name: r.name, unit: it.unit, need: need, wh: it.wh || null,
         have: have, cost: r.cost, line: r2(need * r.cost),
         short: Math.max(0, Math.round((need - have) * 1000) / 1000)
       };
     });
+  }
+  /* من أنهي مخزن نسحب المكوّن: المفضّل → مخزن الصنف → أي مخزن فيه رصيد كفاية → أكبر رصيد */
+  function pickSourceWh(db, itemId, need, prefer) {
+    var it = itemById(db, itemId) || {};
+    var order = [prefer, it.wh, defaultWhId(db)];
+    for (var i = 0; i < order.length; i++) {
+      if (order[i] && stockOf(db, itemId, order[i]) >= num(need)) return order[i];
+    }
+    var best = null, bestQ = -Infinity;
+    (db.warehouses || []).forEach(function (w) {
+      var q = stockOf(db, itemId, w.id);
+      if (q > bestQ) { bestQ = q; best = w.id; }
+    });
+    return best || it.wh || prefer || defaultWhId(db);
   }
   function productionCheck(db, recipe, outQty, wastePct) {
     var needs = productionNeeds(db, recipe, outQty, wastePct);
@@ -1027,7 +1042,7 @@
       var it = itemById(db, n.itemId) || {};
       addMove(db, {
         date: prod.date, itemId: n.itemId, qty: -n.need, cost: n.cost,
-        wh: it.wh || srcWh,
+        wh: pickSourceWh(db, n.itemId, n.need, srcWh),
         type: 'production_out', ref: prod.no, source: prod.id, note: 'تصنيع ' + recipe.name
       });
       var acc = STOCK_ACC[it.cat || 'other'] || STOCK_ACC.other;
@@ -1175,7 +1190,7 @@
     UNITS: UNITS, unitCode: unitCode, unitLabel: unitLabel, unitFamily: unitFamily, unitFactor: unitFactor,
     unitsOf: unitsOf, toItemQty: toItemQty, toItemPrice: toItemPrice, qtyLabel: qtyLabel,
     recipeById: recipeById, recipeCost: recipeCost, productionNeeds: productionNeeds,
-    productionCheck: productionCheck, saveProduction: saveProduction, deleteProduction: deleteProduction,
+    productionCheck: productionCheck, pickSourceWh: pickSourceWh, saveProduction: saveProduction, deleteProduction: deleteProduction,
     recipeMargin: recipeMargin, oilDensity: oilDensity, mixQuantities: mixQuantities,
     applyRecipeMix: applyRecipeMix, recipeBreakdown: recipeBreakdown
   };

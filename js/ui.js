@@ -2507,10 +2507,11 @@
           var rows = chk.needs.map(function (n) {
             var it = C.itemById(db, n.itemId) || {};
             var bad = n.short > 0;
+            var uLbl = C.unitLabel(it.unit);
             return '<tr' + (bad ? ' style="background:#fdeceb"' : '') + '><td class="wrap">' + esc(n.name) + '</td>' +
-              '<td class="num">' + esc(C.qtyLabel(it, n.need)) + '</td>' +
-              '<td class="num">' + esc(C.qtyLabel(it, n.have)) + '</td>' +
-              '<td class="num" style="color:' + (bad ? 'var(--red)' : 'var(--green)') + '">' + (bad ? 'ناقص ' + C.qty(n.short) : 'متاح') + '</td></tr>';
+              '<td class="num">' + C.qty(n.need) + ' ' + esc(uLbl) + '</td>' +
+              '<td class="num">' + C.qty(n.have) + ' ' + esc(uLbl) + '</td>' +
+              '<td class="num" style="color:' + (bad ? 'var(--red)' : 'var(--green)') + '">' + (bad ? 'ناقص ' + C.qty(n.short) + ' ' + esc(uLbl) : 'متاح') + '</td></tr>';
           }).join('');
           box.innerHTML = '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>المكوّن</th><th class="num">المطلوب</th><th class="num">المتاح</th><th class="num">الحالة</th></tr></thead><tbody>' + rows + '</tbody>' +
             '<tfoot><tr><td colspan="2">إجمالي التكلفة</td><td class="num">' + money(chk.totalCost) + '</td><td class="num">' + money(chk.unitCost) + '/وحدة</td></tr></tfoot></table></div>' +
