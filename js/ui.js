@@ -994,34 +994,133 @@
     html += '<div class="card"><div class="card-b">' +
       fld('المخزن', select('whFilter', nameOpts(C.warehouses(db), 'كل المخازن'), App.whFilter || '')) +
       (whId && wh && wh.kind && wh.kind !== 'main' ? '<div class="hint">المخزن ده مخصص لـ«' + esc(C.WH_KINDS[wh.kind] || '') + '» — بيظهر فيه أصنافه كلها (بالرصيد أو من غيره)، وأصناف المخازن التانية ما بتظهرش هنا.</div>' : '') +
-      (strays.length ? '<div class="hint">فيه ' + strays.length + ' صنف من نوع تاني ليه رصيد في المخزن ده — شوفه من «كل المخازن».</div>' : '') +
+      (strays.length ? '<div class="hint">فيه ' + strays.length + ' صنف من نوع تاني ليه رصيد في المخزن ده — <button class="linkbtn" id="showAllWh">شوفه من «كل المخازن»</button></div>' : '') +
+      '<div class="btn-row" style="margin-top:8px">' +
+      '<button class="btn sm" id="cardsAll">🖨 كارت لكل الأصناف (' + list.length + ')</button>' +
+      '</div>' +
       '</div></div>';
     var emptyMsg = whId
       ? 'مفيش أصناف من نوع «' + esc(wh && wh.kind ? (C.WH_KINDS[wh.kind] || '') : '') + '» — ضيف صنف واختار نوعه صح عشان يظهر في المخزن ده'
       : 'مفيش أصناف — ضيف الزيوت والزجاجات والكحول والمنتج النهائي';
     html += '<div class="card"><div class="card-b tight">' + (list.length ?
-      '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الكود</th><th>الصنف</th><th class="hide-sm">النوع</th><th class="num">وارد</th><th class="num">صادر</th><th class="num">الرصيد</th><th class="num hide-sm">التكلفة</th><th class="num hide-sm">القيمة</th></tr></thead><tbody>' +
+      '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الكود</th><th>الصنف</th><th class="hide-sm">النوع</th><th class="num hide-sm">وارد</th><th class="num hide-sm">صادر</th><th class="num">الرصيد</th><th class="num hide-sm">التكلفة</th><th class="num hide-sm">القيمة</th></tr></thead><tbody>' +
       list.map(function (i) {
         var io = C.stockInOut(db, i.id, whId);
         var q = io.balance;
-        return '<tr data-item="' + i.id + '"><td>' + esc(i.code || '') + '</td><td>' + esc(i.name) +
+        return '<tr data-item="' + i.id + '"><td>' + esc(i.code || '') + '</td><td class="wrap">' + esc(i.name) +
           (C.num(i.minQty) > 0 && q <= C.num(i.minQty) ? ' <span class="pill ret">تحت الحد</span>' : '') +
+          ' <button class="chip-card" data-card="' + i.id + '">كارت</button>' +
+          '<div class="only-sm">وارد ' + C.qty(io.inQ) + ' • صادر ' + C.qty(io.outQ) + '</div>' +
           '</td><td class="hide-sm">' + esc((C.ITEM_CATS.find(function (c) { return c[0] === i.cat; }) || ['', 'أخرى'])[1]) + '</td>' +
-          '<td class="num" style="color:var(--green)">' + C.qty(io.inQ) + '</td>' +
-          '<td class="num" style="color:var(--red)">' + C.qty(io.outQ) + '</td>' +
-          '<td class="num"><b>' + C.qty(q) + '</b> <span style="font-size:10.5px;color:var(--muted)">' + esc(C.unitLabel(i.unit)) + '</span></td>' +
+          '<td class="num hide-sm" style="color:var(--green)">' + C.qty(io.inQ) + '</td>' +
+          '<td class="num hide-sm" style="color:var(--red)">' + C.qty(io.outQ) + '</td>' +
+          '<td class="num"><b style="font-size:14.5px">' + C.qty(q) + '</b> <span style="font-size:10.5px;color:var(--muted)">' + esc(C.unitLabel(i.unit)) + '</span></td>' +
           '<td class="num hide-sm">' + money(i.cost) + '</td>' +
           '<td class="num hide-sm">' + money(q * C.num(i.cost)) + '</td></tr>';
       }).join('') + '</tbody></table></div>' : '<div class="empty">' + emptyMsg + '</div>') +
       '</div></div>';
     main.innerHTML = html;
     main.addEventListener('click', function (e) {
+      var cb = e.target.closest('[data-card]');
+      if (cb) { openItemCard(C.itemById(db, cb.getAttribute('data-card'))); return; }
       var r = e.target.closest('[data-item]');
       if (r) openItem(r.getAttribute('data-item'));
     });
     $('#newItem').onclick = function () { openItem(null); };
+    $('#cardsAll').onclick = function () { printCards(list); };
+    var sa = $('#showAllWh');
+    if (sa) sa.onclick = function () { App.whFilter = null; try { localStorage.setItem('mazag_wh_filter', ''); } catch (e) {} render(); };
     var wf = $('[name=whFilter]', main);
     if (wf) wf.onchange = function () { App.whFilter = this.value || null; try { localStorage.setItem('mazag_wh_filter', App.whFilter || ''); } catch (e) {} render(); };
+  }
+
+  /* ---------- كارت الصنف ---------- */
+  function qrSVG(text, size) {
+    try {
+      if (typeof qrcode !== 'function' || !text) return '';
+      var q = qrcode(0, 'M');
+      q.addData(String(text));
+      q.make();
+      var n = q.getModuleCount(), cell = Math.max(2, Math.round((size || 90) / n));
+      var path = '';
+      for (var r = 0; r < n; r++) {
+        for (var c = 0; c < n; c++) { if (q.isDark(r, c)) path += 'M' + c + ' ' + r + 'h1v1h-1z'; }
+      }
+      return '<svg xmlns="http://www.w3.org/2000/svg" width="' + (n * cell) + '" height="' + (n * cell) + '" viewBox="0 0 ' + n + ' ' + n + '" shape-rendering="crispEdges">' +
+        '<rect width="' + n + '" height="' + n + '" fill="#fff"/><path d="' + path + '" fill="#000"/></svg>';
+    } catch (e) { return ''; }
+  }
+  function itemCardHTML(it) {
+    if (!it) return '';
+    var db = App.db;
+    var io = C.stockInOut(db, it.id);
+    var by = C.stockByWh(db, it.id);
+    var u = C.unitLabel(it.unit);
+    var qf = function (v) { return C.qty(v) + ' ' + u; };
+    var catLabel = (C.ITEM_CATS.find(function (c) { return c[0] === it.cat; }) || ['', 'أخرى'])[1];
+    var row = function (k, v) { return '<tr><th>' + esc(k) + '</th><td>' + v + '</td></tr>'; };
+    var dist = C.warehouses(db).filter(function (w) { return Math.abs(C.num(by[w.id])) > 0.0001; });
+    var distHTML = dist.length
+      ? '<table><thead><tr><th>المخزن</th><th>الكود</th><th class="num">الكمية</th><th class="num">القيمة</th></tr></thead><tbody>' +
+        dist.map(function (w) {
+          return '<tr><td>' + esc(w.name) + '</td><td>' + esc(w.code || '') + '</td><td class="num">' + C.qty(by[w.id]) + ' ' + esc(u) + '</td>' +
+            '<td class="num">' + money(C.num(by[w.id]) * C.num(it.cost)) + '</td></tr>';
+        }).join('') + '</tbody></table>'
+      : '<div class="icard-none">مفيش رصيد في أي مخزن</div>';
+    var moves = (db.moves || []).filter(function (m) { return m.itemId === it.id; })
+      .sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); }).slice(0, 12);
+    var movesHTML = moves.length
+      ? '<table><thead><tr><th>التاريخ</th><th>النوع</th><th>المرجع</th><th>المخزن</th><th class="num">داخل</th><th class="num">خارج</th></tr></thead><tbody>' +
+        moves.map(function (m) {
+          var qv = C.num(m.qty);
+          return '<tr><td>' + C.fmtDate(m.date) + '</td><td>' + esc(MOVE_LABEL[m.type] || m.type || '') + '</td>' +
+            '<td>' + esc(m.ref || '') + '</td><td>' + esc(C.whName(db, m.wh) || '') + '</td>' +
+            '<td class="num">' + (qv > 0 ? C.qty(qv) : '') + '</td><td class="num">' + (qv < 0 ? C.qty(-qv) : '') + '</td></tr>';
+        }).join('') + '</tbody></table>'
+      : '<div class="icard-none">مفيش حركات على الصنف</div>';
+    return '<div class="icard">' +
+      '<div class="icard-top"><div><div class="icard-co">' + esc(db.settings.company || 'مزاج للبرفان') + '</div>' +
+      '<div class="icard-ttl">كارت صنف</div>' +
+      '<div class="icard-sub">' + esc(it.name) + ' • ' + esc(it.code || '') + '</div></div>' +
+      '<div class="icard-qr">' + qrSVG(it.code || it.name, 88) + '<div class="icard-qr-t">' + esc(it.code || '') + '</div></div></div>' +
+      '<table class="icard-fields"><tbody>' +
+      row('الكود', esc(it.code || '—')) +
+      row('الاسم', esc(it.name)) +
+      row('النوع', esc(catLabel)) +
+      row('الوحدة', esc(u)) +
+      row('سعر البيع', money(it.salePrice) + ' ' + cur()) +
+      row('تكلفة الوحدة', money(it.cost) + ' ' + cur()) +
+      row('الحد الأدنى', C.num(it.minQty) ? qf(it.minQty) : '—') +
+      row('مخزن الصنف', esc(C.whName(db, C.itemHomeWh(db, it)) || '—')) +
+      row('الرصيد الحالي', '<b>' + qf(io.balance) + '</b>') +
+      row('وارد / صادر', qf(io.inQ) + ' / ' + qf(io.outQ)) +
+      row('قيمة الرصيد', money(io.balance * C.num(it.cost)) + ' ' + cur()) +
+      '</tbody></table>' +
+      '<div class="sec">التوزيع على المخازن</div>' + distHTML +
+      '<div class="sec">آخر الحركات</div>' + movesHTML +
+      '<div class="icard-foot">اتطبع في ' + C.fmtDate(C.todayISO()) + ' — ' + esc(db.settings.company || 'مزاج للبرفان') + '</div>' +
+      '</div>';
+  }
+  function printCards(items) {
+    var list = (items || []).filter(Boolean);
+    if (!list.length) { toast('مفيش أصناف تطبعها', true); return; }
+    var p = $('#print');
+    p.innerHTML = list.map(function (it) { return '<div class="print-page">' + itemCardHTML(it) + '</div>'; }).join('');
+    document.body.classList.add('printing');
+    window.print();
+    setTimeout(function () { document.body.classList.remove('printing'); }, 1200);
+  }
+  function openItemCard(it) {
+    if (!it) return;
+    openModal('كارت صنف — ' + it.name, '<div class="icard-wrap">' + itemCardHTML(it) + '</div>' +
+      '<div class="btn-row" style="margin-top:10px"><button class="btn primary" data-print-card>🖨 طباعة / PDF</button></div>', {
+      actions: false,
+      after: function (root) {
+        root.addEventListener('click', function (e) {
+          if (e.target.hasAttribute('data-print-card')) printCards([it]);
+        });
+      }
+    });
   }
 
   function openItem(id) {
@@ -1045,6 +1144,7 @@
       '<button class="btn sm" data-stock="in">إضافة مخزون</button>' +
       '<button class="btn sm" data-stock="out">صرف مخزون</button>' +
       '<button class="btn sm" data-stock="count">جرد</button>' +
+      (it ? '<button class="btn sm" data-card-btn>🖨 كارت الصنف</button>' : '') +
       (it ? '<button class="btn sm danger" data-del>حذف الصنف</button>' : '') +
       '</div>' +
       (it ? itemMovesHTML(it) : '');
@@ -1078,6 +1178,7 @@
         root.addEventListener('click', function (e) {
           var s = e.target.getAttribute && e.target.getAttribute('data-stock');
           if (s) openStockMove(it || { id: C.uid('it'), name: $('[name=name]', root).value || 'صنف جديد' }, s);
+          if (e.target.hasAttribute && e.target.hasAttribute('data-card-btn') && it) openItemCard(it);
           if (e.target.hasAttribute && e.target.hasAttribute('data-del')) {
             var used = db.invoices.some(function (inv) { return inv.items.some(function (l) { return l.itemId === it.id; }); });
             confirmBox(used ? 'الصنف ده مستخدم في فواتير. حذفه هيشيل حركاته من المخزون. متأكد؟' : 'تأكيد حذف الصنف؟', function () {
@@ -2606,8 +2707,11 @@
       }).join('') + '</div></div>';
     html += '<div class="card"><div class="card-h"><h2>حركة جديدة</h2></div><div class="card-b"><div class="btn-row">' +
       '<button class="btn gold" id="newTransfer">تحويل بين المخازن</button>' +
+      '<button class="btn" id="whRebalance">نقل الأرصدة لمخازن الأصناف</button>' +
       '<button class="btn" id="whGoItems">أرصدة الأصناف</button>' +
-      '</div></div></div>';
+      '</div>' +
+      '<div class="hint" style="margin-top:6px">لو رصيد صنف متسجل في مخزن مش مخزنه (مثلًا زيت في المخزن الرئيسي)، الزرار ده ينقله لمخزنه الصح مرة واحدة — بحركة تحويل مسجلة وتقدر ترجّعها.</div>' +
+      '</div></div>';
     html += '<div class="card"><div class="card-h"><h2>التحويلات</h2></div><div class="card-b tight">' +
       (transfers.length ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>رقم</th><th>التاريخ</th><th>من</th><th>إلى</th><th class="num">أصناف</th></tr></thead><tbody>' +
         transfers.map(function (t) {
@@ -2635,6 +2739,7 @@
     });
     $('#newWh').onclick = function () { openWarehouse(null); };
     $('#newTransfer').onclick = function () { openTransfer(null); };
+    $('#whRebalance').onclick = function () { openRebalance(); };
     $('#whGoItems').onclick = function () { go('#/items'); };
   }
 
@@ -2751,6 +2856,48 @@
           });
         });
         if (tr && tr.items) tr.items.forEach(add); else add(null);
+      }
+    });
+  }
+
+  function openRebalance() {
+    var db = App.db;
+    var plan = C.rebalancePlan(db);
+    if (!plan.length) {
+      alertPanel('مفيش حاجة تتنقل', 'كل الأرصدة في مخازن أصنافها الصح — مفيش صنف رصيده متسجل في مخزن مش مخزنه.');
+      return;
+    }
+    var rows = plan.map(function (p) {
+      return '<tr><td class="wrap">' + esc(p.name) + '</td><td class="num">' + C.qty(p.qty) + ' ' + esc(C.unitLabel(p.unit)) + '</td>' +
+        '<td class="wrap">' + esc(p.fromNames.join(' + ')) + '</td><td class="wrap"><b>' + esc(p.homeName) + '</b></td></tr>';
+    }).join('');
+    var body = '<div class="hint" style="margin-bottom:8px">هينقل رصيد كل صنف من أي مخزن تاني لمخزن الصنف الصح، بحركة تحويل مسجلة برقم — وتقدر ترجّعها.</div>' +
+      '<div class="tbl-wrap" style="max-height:46vh;overflow:auto"><table class="tbl"><thead><tr><th>الصنف</th><th class="num">الكمية</th><th>من</th><th>إلى</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+    openModal('نقل الأرصدة لمخازن الأصناف', body, {
+      okText: 'انقل ' + plan.length + ' صنف',
+      onSave: function () {
+        var res = C.rebalanceToItemWhs(db);
+        save();
+        var ids = (res.transfers || []).map(function (t) { return t.id; });
+        var sum = '<div style="margin-bottom:8px">اتنقل <b>' + res.moved + '</b> صنف في <b>' + (res.transfers || []).length + '</b> تحويل.</div>' +
+          '<div class="tbl-wrap" style="max-height:40vh;overflow:auto"><table class="tbl"><thead><tr><th>رقم التحويل</th><th>من</th><th>إلى</th><th class="num">أصناف</th></tr></thead><tbody>' +
+          (res.transfers || []).map(function (t) {
+            return '<tr><td>' + esc(t.no) + '</td><td>' + esc(C.whName(db, t.fromWh)) + '</td><td>' + esc(C.whName(db, t.toWh)) + '</td><td class="num">' + (t.items || []).length + '</td></tr>';
+          }).join('') + '</tbody></table></div>' +
+          '<div class="btn-row" style="margin-top:10px"><button class="btn danger" data-undo>تراجع</button>' +
+          '<button class="btn" data-items>افتح المخزون</button></div>';
+        openModal('تم نقل الأرصدة', sum, {
+          actions: false,
+          after: function (root) {
+            root.addEventListener('click', function (e) {
+              if (e.target.hasAttribute('data-undo')) {
+                C.undoRebalance(db, ids); save(); toast('اترجع النقل — الأرصدة رجعت زي ما كانت');
+              }
+              if (e.target.hasAttribute('data-items')) { go('#/items'); }
+            });
+          }
+        });
+        toast('اتنقلت الأرصدة');
       }
     });
   }

@@ -6,7 +6,7 @@
   'use strict';
 
   /* رقم إصدار التطبيق — بيتحدث مع كل نشر (نفس رقم الكاش في sw.js و?v= في index.html) */
-  var APP_VERSION = '1.9.17';
+  var APP_VERSION = '1.9.18';
 
   /* ---------- أدوات عامة ---------- */
   function uid(p) {
@@ -390,6 +390,90 @@
       ref: 'جرد', lines: lines, auto: true
     });
     return { changed: true, from: cur, to: r2(num(targetQty)), diff: diff };
+  }
+  /* ---------- المخزن الصح للصنف + نقل الأرصدة ---------- */
+  var CAT_WH_KIND = { oil: 'oil', alcohol: 'alcohol', bottle: 'bottles', finished: 'finished' };
+  // المخزن الصح: المخزن المحدد للصنف لو من نوعه، وإلا المخزن المخصص لنوعه، وإلا الافتراضي
+  function itemHomeWh(db, item) {
+    if (!item) return defaultWhId(db);
+    var own = item.wh ? whById(db, item.wh) : null;
+    var kind = CAT_WH_KIND[item.cat];
+    if (own && own.kind !== 'main' && whAllowsItem(db, own.id, item)) return own.id;
+    if (kind) {
+      var w = warehouses(db).filter(function (x) { return x.kind === kind; })[0];
+      if (w) return w.id;
+    }
+    return own ? own.id : defaultWhId(db);
+  }
+  // كل صنف رصيده في مخزن مش مخزنه → خطة نقل
+  function rebalancePlan(db) {
+    var plan = [];
+    (db.items || []).forEach(function (it) {
+      var home = itemHomeWh(db, it);
+      var by = stockByWh(db, it.id);
+      var from = warehouses(db).map(function (w) { return w.id; }).filter(function (w) {
+        return w !== home && num(by[w]) > 0.0001;
+      });
+      if (!from.length) return;
+      plan.push({
+        itemId: it.id, name: it.name, code: it.code || '', unit: it.unit,
+        home: home, homeName: whName(db, home),
+        from: from, fromNames: from.map(function (w) { return whName(db, w); }),
+        qty: r2(from.reduce(function (s, w) { return s + num(by[w]); }, 0)),
+        whQty: by
+      });
+    });
+    return plan;
+  }
+  // التنفيذ: تحويل مسجل لكل (من مخزن → لمخزن الصنف)، وتحديث مخزن الصنف، وقابل للتراجع
+  function rebalanceToItemWhs(db) {
+    var plan = rebalancePlan(db);
+    if (!plan.length) return { moved: 0, transfers: [], plan: [] };
+    var prevWh = {};
+    plan.forEach(function (p) {
+      var it = itemById(db, p.itemId);
+      prevWh[p.itemId] = (it && it.wh) || '';
+    });
+    var groups = {}, order = [];
+    plan.forEach(function (p) {
+      p.from.forEach(function (w) {
+        var key = w + '|' + p.home;
+        if (!groups[key]) { groups[key] = { fromWh: w, toWh: p.home, items: [] }; order.push(key); }
+        groups[key].items.push({ itemId: p.itemId, qty: num(p.whQty[w]) });
+      });
+    });
+    var made = [];
+    order.forEach(function (key) {
+      var g = groups[key];
+      var res = saveTransfer(db, {
+        fromWh: g.fromWh, toWh: g.toWh, items: g.items, date: todayISO(),
+        note: 'نقل أرصدة لمخزن الصنف'
+      });
+      if (res && res.transfer) {
+        res.transfer.meta = { rebalance: true, prevWh: prevWh };
+        made.push(res.transfer);
+      }
+    });
+    plan.forEach(function (p) {
+      var it = itemById(db, p.itemId);
+      if (it && it.wh !== p.home) { it.wh = p.home; it.updatedAt = Date.now(); }
+    });
+    return { moved: plan.length, transfers: made, plan: plan };
+  }
+  function undoRebalance(db, ids) {
+    var n = 0;
+    (ids || []).forEach(function (id) {
+      var t = (db.transfers || []).filter(function (x) { return x.id === id; })[0];
+      if (!t) return;
+      var prev = (t.meta && t.meta.prevWh) || {};
+      Object.keys(prev).forEach(function (itemId) {
+        var it = itemById(db, itemId);
+        if (it) { it.wh = prev[itemId] || defaultWhId(db); it.updatedAt = Date.now(); }
+      });
+      deleteTransfer(db, id);
+      n++;
+    });
+    return { undone: n };
   }
   /* ---------- الأرصدة ---------- */
   function inPeriod(date, from, to) {
@@ -1191,6 +1275,7 @@
     defaultWarehouses: defaultWarehouses, warehouses: warehouses, whById: whById, defaultWhId: defaultWhId,
     whName: whName, whCode: whCode, whOfKind: whOfKind, stockByWh: stockByWh, stockInOut: stockInOut, whValue: whValue, WH_KINDS: WH_KINDS,
     tomb: tomb, whSetQty: whSetQty, whCats: whCats, whAllowsItem: whAllowsItem, WH_CATS: WH_CATS,
+    itemHomeWh: itemHomeWh, rebalancePlan: rebalancePlan, rebalanceToItemWhs: rebalanceToItemWhs, undoRebalance: undoRebalance,
     normCode: normCode, dupCode: dupCode, normName: normName, findItemsByName: findItemsByName,
     saveTransfer: saveTransfer, deleteTransfer: deleteTransfer, finishProduction: finishProduction,
     UNITS: UNITS, unitCode: unitCode, unitLabel: unitLabel, unitFamily: unitFamily, unitFactor: unitFactor,
