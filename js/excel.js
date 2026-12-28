@@ -148,12 +148,17 @@
   SPECS.items = {
     title: 'الأصناف',
     exportSheets: function () {
-      var aoa = [['الكود', 'الاسم', 'النوع', 'الوحدة', 'التكلفة', 'سعر البيع', 'الحد الأدنى', 'المخزن', 'المخزون', 'القيمة']];
+      // لو فيه مخزن مختار في شاشة المخزون، بنصدّر أصناف المخزن ده برصيده هو بس
+      var wf = window.App && window.App.whFilter ? window.App.whFilter : null;
+      var w = wf ? C.whById(db(), wf) : null;
+      var aoa = [['الكود', 'الاسم', 'النوع', 'الوحدة', 'التكلفة', 'سعر البيع', 'الحد الأدنى', 'المخزن', wf ? 'رصيد المخزن' : 'المخزون', 'القيمة']];
       db().items.forEach(function (i) {
-        var q = C.stockOf(db(), i.id);
-        aoa.push([i.code || '', i.name, CAT_AR[i.cat] || 'أخرى', C.unitLabel(i.unit), C.num(i.cost), C.num(i.salePrice), C.num(i.minQty), C.whName(db(), i.wh), q, C.r2(q * C.num(i.cost))]);
+        var q = C.stockOf(db(), i.id, wf || null);
+        if (wf && Math.abs(q) < 0.0001) return;
+        aoa.push([i.code || '', i.name, CAT_AR[i.cat] || 'أخرى', C.unitLabel(i.unit), C.num(i.cost), C.num(i.salePrice), C.num(i.minQty), wf ? ((w && w.code ? w.code + ' • ' : '') + (w ? w.name : '')) : C.whName(db(), i.wh), q, C.r2(q * C.num(i.cost))]);
       });
-      return [{ name: 'الأصناف', aoa: aoa, widths: [12, 32, 12, 10, 12, 12, 12, 12, 14] }];
+      var nm = wf ? ('أصناف ' + ((w && w.code ? w.code + ' ' : '') + (w ? w.name : ''))).slice(0, 31) : 'الأصناف';
+      return [{ name: nm, aoa: aoa, widths: [12, 32, 12, 10, 12, 12, 12, 20, 14, 14] }];
     },
     template: function () {
       return [{ name: 'الأصناف', aoa: [

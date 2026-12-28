@@ -807,22 +807,36 @@
      ============================================================ */
   function renderItems(main) {
     var db = App.db;
-    var list = db.items.slice().sort(function (a, b) { return (a.code || '').localeCompare(b.code || '') || a.name.localeCompare(b.name, 'ar'); });
-    var total = App.whFilter ? C.stockValue(db, App.whFilter) : C.stockValue(db);
-    var html = pageTitle('المخزون', list.length + ' صنف • قيمة المخزون ' + money(total) + ' ' + cur(),
-      '<button class="btn gold" id="newItem">+ صنف</button>');
+    var whId = App.whFilter || null;
+    var wh = whId ? C.whById(db, whId) : null;
+    var showZero = !!App.whShowZero;
+    var all = db.items.slice().sort(function (a, b) { return (a.code || '').localeCompare(b.code || '') || a.name.localeCompare(b.name, 'ar'); });
+    // المخزن المختار بيعرض رصيده هو بس، والأصناف اللي ملهاش رصيد فيه بتتخفي إلا لو طلب إظهارها
+    var list = whId ? all.filter(function (i) {
+      return showZero || Math.abs(C.stockOf(db, i.id, whId)) > 0.0001;
+    }) : all;
+    var total = whId ? C.stockValue(db, whId) : C.stockValue(db);
+    var sub = (whId ? list.length + ' صنف في ' + (wh ? (wh.code ? wh.code + ' • ' : '') + wh.name : 'المخزن') : list.length + ' صنف') +
+      ' • قيمة المخزون ' + money(total) + ' ' + cur();
+    var html = pageTitle('المخزون', sub, '<button class="btn gold" id="newItem">+ صنف</button>');
     html += Excel.bar('items');
-    html += '<div class="card"><div class="card-b">' + fld('المخزن', select('whFilter', [['', 'كل المخازن']].concat(C.warehouses(db).map(function (w) { return [w.id, w.name]; })), App.whFilter || '')) + '</div></div>';
+    html += '<div class="card"><div class="card-b">' +
+      fld('المخزن', select('whFilter', [['', 'كل المخازن']].concat(C.warehouses(db).map(function (w) { return [w.id, (w.code ? w.code + ' • ' : '') + w.name]; })), App.whFilter || '')) +
+      (whId ? '<label class="toggle"><input type="checkbox" name="whShowZero"' + (showZero ? ' checked' : '') + '> إظهار الأصناف اللي ملهاش رصيد في المخزن ده</label>' : '') +
+      '</div></div>';
+    var emptyMsg = whId
+      ? 'مفيش أصناف ليها رصيد في ' + esc(wh ? wh.name : 'المخزن ده') + (showZero ? '' : ' — فعّل «إظهار الأصناف اللي ملهاش رصيد» لو عايز تشوفهم')
+      : 'مفيش أصناف — ضيف الزيوت والزجاجات والكحول والمنتج النهائي';
     html += '<div class="card"><div class="card-b tight">' + (list.length ?
-      '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الكود</th><th>الصنف</th><th class="hide-sm">النوع</th><th class="num">المخزون</th><th class="num">التكلفة</th><th class="num hide-sm">القيمة</th></tr></thead><tbody>' +
+      '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الكود</th><th>الصنف</th><th class="hide-sm">النوع</th><th class="num">' + (whId ? 'رصيد المخزن' : 'المخزون') + '</th><th class="num">التكلفة</th><th class="num hide-sm">القيمة</th></tr></thead><tbody>' +
       list.map(function (i) {
-        var q = C.stockOf(db, i.id, App.whFilter || null);
+        var q = C.stockOf(db, i.id, whId);
         return '<tr data-item="' + i.id + '"><td>' + esc(i.code || '') + '</td><td>' + esc(i.name) +
           (C.num(i.minQty) > 0 && q <= C.num(i.minQty) ? ' <span class="pill ret">تحت الحد</span>' : '') +
           '</td><td class="hide-sm">' + esc((C.ITEM_CATS.find(function (c) { return c[0] === i.cat; }) || ['', 'أخرى'])[1]) + '</td>' +
           '<td class="num">' + C.qty(q) + ' ' + esc(C.unitLabel(i.unit)) + '</td><td class="num">' + money(i.cost) + '</td>' +
           '<td class="num hide-sm">' + money(q * C.num(i.cost)) + '</td></tr>';
-      }).join('') + '</tbody></table></div>' : '<div class="empty">مفيش أصناف — ضيف الزيوت والزجاجات والكحول والمنتج النهائي</div>') +
+      }).join('') + '</tbody></table></div>' : '<div class="empty">' + emptyMsg + '</div>') +
       '</div></div>';
     main.innerHTML = html;
     main.addEventListener('click', function (e) {
@@ -832,6 +846,8 @@
     $('#newItem').onclick = function () { openItem(null); };
     var wf = $('[name=whFilter]', main);
     if (wf) wf.onchange = function () { App.whFilter = this.value || null; render(); };
+    var sz = $('[name=whShowZero]', main);
+    if (sz) sz.onchange = function () { App.whShowZero = this.checked; render(); };
   }
 
   function openItem(id) {
