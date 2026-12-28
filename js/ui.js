@@ -172,6 +172,11 @@
   /* ---------- مودال ---------- */
   function openModal(title, bodyHTML, opts) {
     opts = opts || {};
+    // مفيش مودالين بنفس العنوان فوق بعض — بنقفل القديم الأول
+    $$('.modal').forEach(function (m) {
+      var h = m.querySelector('.sheet-h h3');
+      if (h && h.textContent === title) m.remove();
+    });
     var wrap = document.createElement('div');
     wrap.className = 'modal';
     var footer = opts.actions === false
@@ -201,6 +206,14 @@
       okText: yesText || 'تأكيد', actions: true,
       onSave: function () { onYes(); }
     });
+  }
+
+  /* مستمع واحد على main: كل رندر بيلغي اللي قبله عشان الضغطة ما تتكررش وتفتح أكتر من مودال */
+  var mainClickHandler = null;
+  function onMain(main, handler) {
+    if (mainClickHandler) { try { main.removeEventListener('click', mainClickHandler); } catch (e) {} }
+    mainClickHandler = handler;
+    main.addEventListener('click', handler);
   }
 
   /* ---------- التنقل ---------- */
@@ -699,7 +712,7 @@
     }
     main.innerHTML = html;
     wirePeriod(main);
-    main.addEventListener('click', function (e) {
+    onMain(main, function (e) {
       var b = e.target.closest('[data-act]');
       if (b) {
         var a = b.getAttribute('data-act');
@@ -749,7 +762,7 @@
           '<td class="num hide-sm">' + money(t.subtotal) + '</td><td class="num hide-sm">' + money(t.vat) + '</td><td class="num"><b>' + money(t.total) + '</b></td></tr>';
       }).join('') + '</tbody></table></div>' : '<div class="empty">مفيش فواتير في التبويب ده</div>') + '</div></div>';
     main.innerHTML = html;
-    main.addEventListener('click', function (e) {
+    onMain(main, function (e) {
       var t = e.target.closest('[data-tab]');
       if (t) { invTab = t.getAttribute('data-tab'); render(); return; }
       var r = e.target.closest('[data-inv]');
@@ -1047,7 +1060,7 @@
       }).join('') + '</tbody></table></div>' : '<div class="empty">' + emptyMsg + '</div>') +
       '</div></div>';
     main.innerHTML = html;
-    main.addEventListener('click', function (e) {
+    onMain(main, function (e) {
       var cb = e.target.closest('[data-card]');
       if (cb) { openItemCard(C.itemById(db, cb.getAttribute('data-card'))); return; }
       var r = e.target.closest('[data-item]');
@@ -1320,7 +1333,7 @@
           '<td class="num" style="color:' + (b > 0 ? 'var(--red)' : b < 0 ? 'var(--green)' : 'inherit') + '">' + money(Math.abs(b)) + (b > 0 ? ' مدين' : b < 0 ? ' دائن' : '') + '</td></tr>';
       }).join('') + '</tbody></table></div>' : '<div class="empty">مفيش سجلات</div>') + '</div></div>';
     main.innerHTML = html;
-    main.addEventListener('click', function (e) {
+    onMain(main, function (e) {
       var t = e.target.closest('[data-ptab]');
       if (t) { partyTab = t.getAttribute('data-ptab'); render(); return; }
       var r = e.target.closest('[data-party]');
@@ -1456,7 +1469,7 @@
             '</td><td>' + esc(p.partyName || partyName(p.partyId) || p.note || '—') + '</td><td class="num">' + money(p.amount) + '</td></tr>';
         }).join('') + '</tbody></table></div>' : '<div class="empty">مفيش حركات</div>') + '</div></div>';
     main.innerHTML = html;
-    main.addEventListener('click', function (e) {
+    onMain(main, function (e) {
       var b = e.target.closest('[data-pay]');
       if (b) { openPayment(null, b.getAttribute('data-pay')); return; }
       var r = e.target.closest('[data-pay-row]');
@@ -1584,7 +1597,7 @@
           (e.auto ? ' <span class="pill gray">آلي</span>' : '') + '</td><td class="num">' + money(t.debit) + '</td><td class="num">' + money(t.credit) + '</td></tr>';
       }).join('') + '</tbody></table></div>' : '<div class="empty">مفيش قيود</div>') + '</div></div>';
     main.innerHTML = html;
-    main.addEventListener('click', function (e) {
+    onMain(main, function (e) {
       var r = e.target.closest('[data-entry]');
       if (r) openEntry(r.getAttribute('data-entry'));
     });
@@ -1693,7 +1706,7 @@
     html += Excel.bar('accounts');
     html += '<div class="card"><div class="card-b tight"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>الكود</th><th>الحساب</th><th>النوع</th><th class="num">الرصيد</th></tr></thead><tbody>' + rows + '</tbody></table></div></div></div>';
     main.innerHTML = html;
-    main.addEventListener('click', function (e) {
+    onMain(main, function (e) {
       var r = e.target.closest('[data-acc]');
       if (r) openAccount(r.getAttribute('data-acc'));
     });
@@ -2302,7 +2315,7 @@
         }).join('') + '</tbody></table></div>' : '<div class="empty">مفيش أوامر تصنيع</div>') + '</div></div>';
     }
     main.innerHTML = html;
-    main.addEventListener('click', function (e) {
+    onMain(main, function (e) {
       var t = e.target.closest('[data-mtab]');
       if (t) { mfgTab = t.getAttribute('data-mtab'); render(); return; }
       var r = e.target.closest('[data-recipe]');
@@ -2785,7 +2798,7 @@
         }).join('') + '</tbody></table></div>' : '<div class="empty">مفيش تحويلات</div>') + '</div></div>';
     html += Excel.bar('warehouses');
     main.innerHTML = html;
-    main.addEventListener('click', function (e) {
+    onMain(main, function (e) {
       var xw = e.target.closest('[data-xl-wh]');
       if (xw) {
         var wid = xw.getAttribute('data-xl-wh');
