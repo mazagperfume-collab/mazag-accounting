@@ -2276,8 +2276,8 @@
         '<tr><td>إجمالي المبيعات (بدون ضريبة)</td><td class="num">' + money(tq.sales) + '</td></tr>' +
         '<tr><td>تكلفة البضاعة المباعة</td><td class="num">' + money(tq.cost) + '</td></tr>' +
         '<tr class="total-row"><td>الربح الإجمالي</td><td class="num" style="color:' + (gross >= 0 ? 'var(--green)' : 'var(--red)') + '">' + money(gross) + ' — ' + (tq.sales ? money(gross / tq.sales * 100) + '%' : '—') + '</td></tr>' +
-        '<tr><td>المصروفات التشغيلية</td><td class="num">' + money(pl2.totalExpense) + '</td></tr>' +
-        '<tr class="total-row"><td>' + (pl2.profit >= 0 ? 'صافي الربح' : 'صافي الخسارة') + '</td><td class="num" style="color:' + (pl2.profit >= 0 ? 'var(--green)' : 'var(--red)') + '">' + money(pl2.profit) + '</td></tr>' +
+        '<tr><td>إجمالي المصروفات (قائمة الدخل، شاملة تكلفة المبيعات)</td><td class="num">' + money(pl2.totalExpense) + '</td></tr>' +
+        '<tr class="total-row"><td>' + (pl2.profit >= 0 ? 'صافي الربح بعد كل المصروفات' : 'صافي الخسارة') + '</td><td class="num" style="color:' + (pl2.profit >= 0 ? 'var(--green)' : 'var(--red)') + '">' + money(pl2.profit) + ' — ' + (pl2.totalRevenue ? money(pl2.profit / pl2.totalRevenue * 100) + '%' : '—') + '</td></tr>' +
         '</tbody></table>';
       out.title = 'الأرباح والهامش';
       out.html = '<div class="card"><div class="card-b">' + summary + '</div></div>' +
