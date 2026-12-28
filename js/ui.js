@@ -250,7 +250,7 @@
   }
   var comboSeq = 0;
   // قايمة اختيار أو كتابة: input ظاهر + قايمة منسدلة بتفتح باللمس + select مخفي شايل القيمة
-  function select(name, options, value) {
+  function select(name, options, value, extra) {
     var opts = options.map(function (o) {
       return { v: Array.isArray(o) ? o[0] : o, l: Array.isArray(o) ? o[1] : o, q: Array.isArray(o) && o[2] ? String(o[2]) : '' };
     });
@@ -259,7 +259,7 @@
       '<input class="combo-in" autocomplete="off" placeholder="اكتب أو اختار" value="' + esc(cur ? cur.l : '') + '">' +
       '<button type="button" class="combo-arrow" tabindex="-1" aria-label="القايمة">&#9662;</button>' +
       '<div class="combo-list" hidden></div>' +
-      '<select name="' + name + '" class="' + name + ' combo-sel">' + opts.map(function (o) {
+      '<select name="' + name + '" class="' + name + ' combo-sel"' + (extra || '') + '>' + opts.map(function (o) {
         return '<option value="' + esc(o.v) + '"' + (o.q ? ' data-q="' + esc(o.q) + '"' : '') + (String(o.v) === String(value) ? ' selected' : '') + '>' + esc(o.l) + '</option>';
       }).join('') + '</select>' +
       '<span class="combo-new" hidden>جديد</span>' +
@@ -299,7 +299,14 @@
       return '<div class="combo-opt' + (h.o.value === sel.value ? ' on' : '') + '" data-v="' + esc(h.o.value) + '">' + esc(h.label) + '</div>';
     }).join('');
     if (hits.length > 80) html += '<div class="combo-empty">فيه نتايج أكتر — كمّل الكتابة</div>';
-    return html || '<div class="combo-empty">مفيش نتائج — كمّل الكتابة عشان تضيف جديد</div>';
+    if (html) return html;
+    var hint = sel.getAttribute && sel.getAttribute('data-empty');
+    if (hint) {
+      var go = (sel.getAttribute('data-empty-go') || '#/items');
+      var btn = (sel.getAttribute('data-empty-btn') || 'افتح شاشة الأصناف');
+      return '<div class="combo-empty">' + esc(hint) + '<button type="button" class="btn sm" data-go="' + esc(go) + '" style="margin-top:6px">' + esc(btn) + '</button></div>';
+    }
+    return '<div class="combo-empty">مفيش نتائج — كمّل الكتابة عشان تضيف جديد</div>';
   }
   // القايمة جوه كارت/بوكس بـ overflow:hidden بتتقص، فبنفك القص لحد ما تتقفل
   function comboHosts(wrap, on) {
@@ -365,6 +372,14 @@
     }
   });
   document.addEventListener('click', function (e) {
+    var goBtn = e.target.closest && e.target.closest('[data-go]');
+    if (goBtn) {
+      e.preventDefault(); e.stopPropagation();
+      var dest = goBtn.getAttribute('data-go');
+      $$('.modal').forEach(function (m) { m.remove(); });
+      location.hash = dest;
+      return;
+    }
     if (e.target.closest && e.target.closest('.combo')) return;
     $$('.combo').forEach(closeCombo);
   });
@@ -712,6 +727,7 @@
     function itemOptsFor(whId) {
       var w = whId ? C.whById(db, whId) : null;
       var list = items.filter(function (i) { return !w || C.whAllowsItem(db, w.id, i); });
+      if (!list.length) list = items; // مخزن مفيهوش أصناف من نوعه: نعرض الكل بدل قايمة فاضية
       return nameOpts(list, '— اختر الصنف —');
     }
 
@@ -2093,9 +2109,15 @@
   /* قوايم شاشة التركيبة: اسم الصنف بس (من غير كود)، والبحث بالكود شغال من ورا */
   function recipeOpts(cats, placeholder) {
     var db = App.db;
-    var items = db.items.filter(function (i) { return !cats || cats.indexOf(i.cat) >= 0; })
-      .slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'ar'); });
+    var all = db.items.slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'ar'); });
+    var items = all.filter(function (i) { return !cats || cats.indexOf(i.cat) >= 0; });
+    // لو مفيش أصناف من النوع ده، منسيبش القايمة فاضية: بنعرض كل الأصناف مع تنبيه
+    if (!items.length) items = all;
     return [['', placeholder]].concat(items.map(function (i) { return [i.id, i.name, i.code || '']; }));
+  }
+  /* رسالة القايمة الفاضية حسب نوع الخانة */
+  function emptyMsgFor(cats, label) {
+    return 'مفيش ' + label + ' — اعمل صنف نوعه «' + label + '» الأول';
   }
   function productOptions() { return recipeOpts(['finished'], '— اختر المنتج —'); }
   function oilOptions() { return recipeOpts(['oil'], '— اختر الزيت —'); }
@@ -2114,19 +2136,26 @@
   function openRecipe(id) {
     var db = App.db;
     var r = id ? C.recipeById(db, id) : null;
+    function hasCat(c) { return db.items.some(function (i) { return i.cat === c; }); }
+    function catHint(c, label) { return hasCat(c) ? '' : 'مفيش أصناف نوعها «' + label + '» عندك — القايمة بتعرض كل الأصناف دلوقتي، وعدّل نوع الصنف من شاشة المخزون عشان تظهر هنا.'; }
+    function catEmpty(c, label, typeLabel) {
+      if (hasCat(c)) return '';
+      var t = typeLabel || label;
+      return ' data-empty="مفيش ' + label + ' — اعمل صنف نوعه «' + t + '» الأول" data-empty-btn="افتح شاشة المخزون" data-empty-go="#/items"';
+    }
     var body = '<div class="grid2">' +
       fld('الكود', autoInput('code', r ? (r.code || '') : C.nextRecipeCode(db)), 'بيتولّد تلقائي') +
-      fld('المنتج النهائي', select('productId', productOptions(), r ? r.productId : '')) +
+      fld('المنتج النهائي', select('productId', productOptions(), r ? r.productId : '', catEmpty('finished', 'منتجات نهائية', 'منتج نهائي')), catHint('finished', 'منتج نهائي')) +
       '</div>' +
       fld('اسم التركيبة', input('name', r ? r.name : '', { ph: 'مثال: عود رويال 50 مل' })) +
       '<div class="grid2">' +
-      fld('حجم الزجاجة', select('bottleItemId', bottleOptions(), r && r.bottleItemId ? r.bottleItemId : ''), 'اختار الزجاجة — الحجم بياخده منها لوحده') +
+      fld('حجم الزجاجة', select('bottleItemId', bottleOptions(), r && r.bottleItemId ? r.bottleItemId : '', catEmpty('bottle', 'زجاجات', 'زجاجة')), 'اختار الزجاجة — الحجم بياخده منها لوحده' + (hasCat('bottle') ? '' : ' • ' + catHint('bottle', 'زجاجة'))) +
       fld('نسبة التركيز %', input('concPct', r && r.concPct ? r.concPct : '', { num: true }), '30 أو 28 أو أي نسبة') +
       '</div>' +
       '<input type="hidden" name="sizeMl" value="' + esc(r && r.sizeMl ? r.sizeMl : '') + '">' +
       '<div class="grid2">' +
-      fld('الزيت', select('oilItemId', oilOptions(), r ? r.oilItemId : '')) +
-      fld('الكحول', select('alcoholItemId', alcoholOptions(), r ? r.alcoholItemId : '')) +
+      fld('الزيت', select('oilItemId', oilOptions(), r ? r.oilItemId : '', catEmpty('oil', 'زيوت', 'زيت')), catHint('oil', 'زيت')) +
+      fld('الكحول', select('alcoholItemId', alcoholOptions(), r ? r.alcoholItemId : '', catEmpty('alcohol', 'كحول', 'كحول')), catHint('alcohol', 'كحول')) +
       '</div>' +
       '<div id="mixBox"></div>' +
       '<div class="grid2">' +
