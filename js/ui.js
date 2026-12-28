@@ -2141,11 +2141,13 @@
     function catEmpty(c, label, typeLabel) {
       if (hasCat(c)) return '';
       var t = typeLabel || label;
-      return ' data-empty="مفيش ' + label + ' — اعمل صنف نوعه «' + t + '» الأول" data-empty-btn="افتح شاشة المخزون" data-empty-go="#/items"';
+      var msg = c === 'finished' ? ('مفيش منتجات نهائية — اكتب اسم التركيبة وهيتعمل لوحده') : ('مفيش ' + label + ' — اعمل صنف نوعه «' + t + '» الأول');
+      return ' data-empty="' + msg + '" data-empty-btn="افتح شاشة المخزون" data-empty-go="#/items"';
     }
     var body = '<div class="grid2">' +
       fld('الكود', autoInput('code', r ? (r.code || '') : C.nextRecipeCode(db)), 'بيتولّد تلقائي') +
-      fld('المنتج النهائي', select('productId', productOptions(), r ? r.productId : '', catEmpty('finished', 'منتجات نهائية', 'منتج نهائي')), catHint('finished', 'منتج نهائي')) +
+      fld('المنتج النهائي', select('productId', productOptions(), r ? r.productId : '', catEmpty('finished', 'منتجات نهائية', 'منتج نهائي')),
+        'سيبه فاضي واكتب اسم التركيبة تحت — البرنامج هيعمل المنتج التام لوحده ويربطه بالتركيبة' + (hasCat('finished') ? '' : ' • ' + catHint('finished', 'منتج نهائي'))) +
       '</div>' +
       fld('اسم التركيبة', input('name', r ? r.name : '', { ph: 'مثال: عود رويال 50 مل' })) +
       '<div class="grid2">' +
@@ -2171,8 +2173,26 @@
     openModal(r ? 'تعديل تركيبة' : 'تركيبة جديدة', body, {
       onSave: function (root) {
         var f = readForm(root);
-        if (!f.productId && f.productId_new) { var np3 = ensureItem(db, f.productId_new, 'pc', 'finished'); if (np3) f.productId = np3.id; }
-        if (!f.productId) { $('#rErr', root).textContent = 'اختر المنتج النهائي'; return false; }
+        // منتج تام من الاسم: لو مختارش منتج، بنعمله من اسم التركيبة + الحجم أو نربطه لو موجود
+        var madeProduct = null;
+        if (!f.productId) {
+          var nmR = String(f.name || '').trim();
+          if (!nmR) { $('#rErr', root).textContent = 'اكتب اسم التركيبة (أو اختار منتج نهائي موجود)'; return false; }
+          var sizeNow = C.num(f.sizeMl);
+          var fullNm = (/[0-9]\s*(مل|ml)/i.test(nmR) || !sizeNow) ? nmR : (nmR + ' ' + sizeNow + ' مل');
+          var same = db.items.filter(function (i) { return i.cat === 'finished' && C.normName(i.name) === C.normName(fullNm); })[0];
+          if (same) {
+            f.productId = same.id;
+          } else {
+            var np3 = {
+              id: C.uid('it'), code: C.nextItemCode(db, 'finished'), name: fullNm, cat: 'finished', unit: 'pc',
+              cost: 0, salePrice: 0, minQty: 0, wh: C.whOfKind(db, 'finished'), updatedAt: Date.now()
+            };
+            db.items.push(np3);
+            f.productId = np3.id;
+            madeProduct = np3;
+          }
+        }
         if (!f.oilItemId && f.oilItemId_new) { var no3 = ensureItem(db, f.oilItemId_new, 'g', 'oil'); if (no3) f.oilItemId = no3.id; }
         if (!f.alcoholItemId && f.alcoholItemId_new) { var na3 = ensureItem(db, f.alcoholItemId_new, 'ml', 'alcohol'); if (na3) f.alcoholItemId = na3.id; }
         var items = $$('.rrow', root).map(function (row) {
@@ -2212,7 +2232,8 @@
         if (obj.sizeMl && obj.concPct) C.applyRecipeMix(db, obj);
         obj.updatedAt = Date.now();
         if (!r) db.recipes.push(obj);
-        save(); toast('اتحفظت التركيبة');
+        save();
+        toast(madeProduct ? ('اتحفظت التركيبة وعملت المنتج التام ' + madeProduct.name + ' (' + madeProduct.code + ')') : 'اتحفظت التركيبة');
       },
       after: function (root) {
         var box = $('#rLines', root);
