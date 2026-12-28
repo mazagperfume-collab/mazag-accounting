@@ -6,7 +6,7 @@
   'use strict';
 
   /* رقم إصدار التطبيق — بيتحدث مع كل نشر (نفس رقم الكاش في sw.js و?v= في index.html) */
-  var APP_VERSION = '1.9.5';
+  var APP_VERSION = '1.9.6';
 
   /* ---------- أدوات عامة ---------- */
   function uid(p) {
@@ -198,6 +198,54 @@
     var year = new Date().getFullYear();
     return (prefix || '') + year + '-' + String(k).padStart(4, '0');
   }
+  /* نفس الرقم من غير ما يزوّد العدّاد — للعرض في الفورم قبل الحفظ */
+  function peekNo(db, kind, prefix) {
+    var k = (db.counters && db.counters[kind]) || 0;
+    var year = new Date().getFullYear();
+    return (prefix || '') + year + '-' + String(k + 1).padStart(4, '0');
+  }
+  /* الرقم اللي في الفورم (تلقائي أو معدّل) لازم يرفع العدّاد عشان اللي بعده مايتكررش */
+  function ensureCounter(db, kind, no) {
+    var m = String(no == null ? '' : no).match(/([0-9]+)[^0-9]*$/);
+    if (!m) return;
+    db.counters = db.counters || {};
+    var n = parseInt(m[1], 10);
+    if (n > (db.counters[kind] || 0)) db.counters[kind] = n;
+  }
+  /* أكواد رئيسية بالتسلسل: OIL-001، CUS-001، RC-001 … */
+  function nextCode(list, prefix, key, pad) {
+    var k = key || 'code';
+    var pre = String(prefix).toUpperCase();
+    var max = 0;
+    (list || []).forEach(function (x) {
+      var v = String(x[k] == null ? '' : x[k]).toUpperCase();
+      if (v.indexOf(pre + '-') !== 0) return;
+      var rest = v.slice(pre.length + 1);
+      if (!/^[0-9]+$/.test(rest)) return;
+      max = Math.max(max, parseInt(rest, 10));
+    });
+    return pre + '-' + String(max + 1).padStart(pad || 3, '0');
+  }
+  var ITEM_PREFIX = { oil: 'OIL', alcohol: 'ALC', bottle: 'BTL', finished: 'FIN', other: 'ITM' };
+  function itemPrefix(cat) { return ITEM_PREFIX[cat] || 'ITM'; }
+  function nextItemCode(db, cat) { return nextCode(db.items, itemPrefix(cat)); }
+  function nextPartyCode(db, type) { return nextCode(db.parties, type === 'supplier' ? 'SUP' : 'CUS'); }
+  function nextRecipeCode(db) { return nextCode(db.recipes, 'RC'); }
+  function nextAccountCode(db, parent) {
+    var codes = (db.accounts || []).map(function (a) { return String(a.code == null ? '' : a.code); });
+    if (parent) {
+      var p = String(parent), max = 0;
+      codes.forEach(function (c) {
+        if (c.indexOf(p) !== 0 || c.length <= p.length) return;
+        var rest = c.slice(p.length);
+        if (/^[0-9]+$/.test(rest)) max = Math.max(max, parseInt(rest, 10));
+      });
+      return p + String(max + 1).padStart(2, '0');
+    }
+    var top = 0;
+    codes.forEach(function (c) { if (/^[0-9]+$/.test(c)) top = Math.max(top, parseInt(c, 10)); });
+    return String(top + 1);
+  }
   // علامة حذف عشان الحذف يتزامن بين الأجهزة (مش يرجع تاني بعد السحب)
   function tomb(db, coll, id) {
     if (!db || !coll || !id) return;
@@ -253,6 +301,7 @@
       return { account: l.account, debit: r2(l.debit), credit: r2(l.credit), party: l.party || null, note: l.note || '' };
     });
     e.date = e.date || todayISO();
+    ensureCounter(db, 'entry', e.no);
     e.updatedAt = Date.now();
     e.createdAt = e.createdAt || e.updatedAt;
     var idx = db.entries.findIndex(function (x) { return x.id === e.id; });
@@ -270,6 +319,7 @@
   function saveTransfer(db, tr) {
     tr.id = tr.id || uid('trn');
     tr.no = tr.no || nextNo(db, 'transfer', 'TR');
+    ensureCounter(db, 'transfer', tr.no);
     tr.date = tr.date || todayISO();
     if (!tr.fromWh || !tr.toWh) return { error: 'اختر المخزن اللي منه واللي له' };
     if (tr.fromWh === tr.toWh) return { error: 'المخزن نفسه — اختر مخزنين مختلفين' };
@@ -619,6 +669,7 @@
     if (t.total <= 0) return { error: 'إجمالي الفاتورة صفر' };
     inv.id = inv.id || uid('inv');
     inv.no = inv.no || nextNo(db, inv.type, inv.type === 'sale' ? 'S' : inv.type === 'purchase' ? 'P' : inv.type === 'sale_return' ? 'SR' : 'PR');
+    ensureCounter(db, inv.type, inv.no);
     inv.date = inv.date || todayISO();
     var sameNo = null;
     db.invoices.forEach(function (x) {
@@ -709,6 +760,7 @@
     p.id = p.id || uid('pay');
     p.date = p.date || todayISO();
     p.no = p.no || nextNo(db, 'pay', 'R');
+    ensureCounter(db, 'pay', p.no);
     p.amount = r2(p.amount);
     if (p.amount <= 0) return { error: 'المبلغ لازم يكون أكبر من صفر' };
     p.updatedAt = Date.now();
@@ -938,6 +990,7 @@
 
     prod.id = prod.id || uid('prd');
     prod.no = prod.no || nextNo(db, 'production', 'PRD');
+    ensureCounter(db, 'production', prod.no);
     prod.date = prod.date || todayISO();
     prod.updatedAt = Date.now();
     prod.wastePct = waste;
@@ -1086,6 +1139,8 @@
     emptyDb: emptyDb, CHART: CHART, ACC: ACC, STOCK_ACC: STOCK_ACC, ITEM_CATS: ITEM_CATS, INV_TYPES: INV_TYPES, PAY_LABEL: PAY_LABEL,
     acc: acc, accName: accName, accSort: accSort, codeFamily: codeFamily,
     entryTotals: entryTotals, validateEntry: validateEntry, addEntry: addEntry, nextNo: nextNo,
+    peekNo: peekNo, ensureCounter: ensureCounter, nextCode: nextCode, itemPrefix: itemPrefix,
+    nextItemCode: nextItemCode, nextPartyCode: nextPartyCode, nextRecipeCode: nextRecipeCode, nextAccountCode: nextAccountCode, ITEM_PREFIX: ITEM_PREFIX,
     removeEntriesBySource: removeEntriesBySource,
     accountBalance: accountBalance, rawBalance: rawBalance, sumsByAccount: sumsByAccount,
     ledgerRows: ledgerRows, trialBalance: trialBalance, incomeStatement: incomeStatement, balanceSheet: balanceSheet,
