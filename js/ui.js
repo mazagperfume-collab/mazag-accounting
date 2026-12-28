@@ -53,6 +53,40 @@
   /* ---------- أدوات ---------- */
   function $(s, r) { return (r || document).querySelector(s); }
   function $$(s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); }
+  function cacheName() {
+    try { return (window.__cacheName || ''); } catch (e) { return ''; }
+  }
+  function hardUpdate() {
+    try { App.save(true); } catch (e) {}
+    var go = function () { location.replace(location.pathname + '?u=' + Date.now() + (location.hash || '')); };
+    if (!('serviceWorker' in navigator)) return go();
+    navigator.serviceWorker.getRegistrations().then(function (rs) {
+      return Promise.all(rs.map(function (r) { return r.unregister(); }));
+    }).then(function () {
+      if (!window.caches) return null;
+      return caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); });
+    }).then(go).catch(go);
+  }
+  window.__hardUpdate = hardUpdate;
+
+  function checkUpdate(manual) {
+    if (!('serviceWorker' in navigator)) {
+      if (manual) toast('المتصفح ده مش بيدعم التحديث التلقائي — اقفل التطبيق وافتحه تاني');
+      return;
+    }
+    navigator.serviceWorker.getRegistration().then(function (reg) {
+      if (!reg) { if (manual) toast('التطبيق مش مسجل على الجهاز ده — اقفله وافتحه تاني'); return; }
+      return reg.update().then(function () {
+        if (reg.waiting || reg.installing) {
+          toast(manual ? 'فيه نسخة جديدة — اضغط «تحديث التطبيق»' : 'فيه نسخة جديدة من التطبيق');
+        } else if (manual) {
+          toast('إنت على آخر نسخة (' + C.VERSION + ')');
+        }
+      });
+    }).catch(function () { if (manual) toast('مش قادر أتأكد دلوقتي — جرّب «تحديث التطبيق»'); });
+  }
+  window.__checkUpdate = checkUpdate;
+
   function esc(s) {
     return String(s === null || s === undefined ? '' : s)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -845,9 +879,9 @@
     });
     $('#newItem').onclick = function () { openItem(null); };
     var wf = $('[name=whFilter]', main);
-    if (wf) wf.onchange = function () { App.whFilter = this.value || null; render(); };
+    if (wf) wf.onchange = function () { App.whFilter = this.value || null; try { localStorage.setItem('mazag_wh_filter', App.whFilter || ''); } catch (e) {} render(); };
     var sz = $('[name=whShowZero]', main);
-    if (sz) sz.onchange = function () { App.whShowZero = this.checked; render(); };
+    if (sz) sz.onchange = function () { App.whShowZero = this.checked; try { localStorage.setItem('mazag_wh_zero', this.checked ? '1' : ''); } catch (e) {} render(); };
   }
 
   function openItem(id) {
@@ -1638,7 +1672,14 @@
      ============================================================ */
   function renderSettings(main) {
     var db = App.db, s = db.settings, sy = s.sync || {};
-    var html = pageTitle('الإعدادات', 'مزاج محاسبة — الإصدار 1.0.0', '');
+    var html = pageTitle('الإعدادات', 'مزاج محاسبة — الإصدار ' + C.VERSION, '');
+    html += '<div class="card"><div class="card-h"><h2>إصدار التطبيق</h2></div><div class="card-b">' +
+      '<div class="hint" style="margin-bottom:6px">النسخة اللي شغالة دلوقتي: <b id="verNow">' + esc(C.VERSION) + '</b>' +
+      (cacheName() ? ' • الكاش: <b>' + esc(cacheName()) + '</b>' : '') + '</div>' +
+      '<div class="btn-row"><button class="btn gold" id="appUpdate">تحديث التطبيق</button>' +
+      '<button class="btn" id="appCheck">اتأكد من وجود تحديث</button></div>' +
+      '<div class="hint" style="margin-top:6px">لو الأرقام دي مختلفة عن آخر نسخة بعتهالك، اضغط «تحديث التطبيق» — بينزّل النسخة الجديدة من غير ما يمسح بياناتك.</div>' +
+      '</div></div>';
     html += '<div class="card"><div class="card-h"><h2>بيانات الشركة</h2></div><div class="card-b">' +
       '<div class="grid2">' + fld('اسم الشركة', input('company', s.company)) + fld('التليفون', input('phone', s.phone)) + '</div>' +
       fld('العنوان', input('address', s.address)) +
@@ -1683,6 +1724,8 @@
       '<button class="btn danger" id="wipe">مسح كل البيانات</button></div></div></div>';
 
     main.innerHTML = html;
+    var upBtn = $('#appUpdate'); if (upBtn) upBtn.onclick = function () { if (!confirm('هيتم تنزيل آخر نسخة من التطبيق. بياناتك محفوظة على الجهاز. نكمل؟')) return; hardUpdate(); };
+    var chkBtn = $('#appCheck'); if (chkBtn) chkBtn.onclick = function () { checkUpdate(true); };
     $('#saveCo').onclick = function () {
       var f = readForm(main);
       s.company = f.company; s.phone = f.phone; s.address = f.address;
@@ -2478,6 +2521,21 @@
      ============================================================ */
   function boot() {
     App.db = load();
+    try {
+      App.whFilter = localStorage.getItem('mazag_wh_filter') || null;
+      App.whShowZero = !!localStorage.getItem('mazag_wh_zero');
+    } catch (e) {}
+    if (window.caches && caches.keys) {
+      caches.keys().then(function (ks) {
+        var c = ks.filter(function (k) { return k.indexOf('mazag-acc-') === 0; })[0];
+        if (c) window.__cacheName = c;
+      }).catch(function () {});
+    }
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.ready.then(function (reg) {
+        if (reg.waiting) toast('فيه نسخة جديدة — من الإعدادات اضغط «تحديث التطبيق»');
+      }).catch(function () {});
+    }
     if (!App.period) App.period = { from: C.monthStart(today()), to: today() };
     window.addEventListener('hashchange', route);
     function runSync() {
@@ -2500,6 +2558,8 @@
           dups.slice(0, 8).join('\n') + '\n\nده بيحصل لو جهازين أنشأوا نفس الرقم قبل ما يتزامنوا. غيّر رقم واحد منهم من شاشته.');
       }
     };
+    var vc = $('#verChip');
+    if (vc) { vc.textContent = 'v' + C.VERSION; vc.title = 'إصدار التطبيق'; }
     route();
     if (window.Sync && window.Sync.enabled()) window.Sync.sync(App.db);
   }

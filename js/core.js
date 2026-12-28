@@ -5,6 +5,9 @@
 (function (root) {
   'use strict';
 
+  /* رقم إصدار التطبيق — بيتحدث مع كل نشر (نفس رقم الكاش في sw.js و?v= في index.html) */
+  var APP_VERSION = '1.9.3';
+
   /* ---------- أدوات عامة ---------- */
   function uid(p) {
     return (p || 'r') + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -1080,7 +1083,7 @@
     stockOf: stockOf, stockValue: stockValue, itemById: itemById, addMove: addMove,
     invoiceTotals: invoiceTotals, saveInvoice: saveInvoice, deleteInvoice: deleteInvoice,
     savePayment: savePayment, deletePayment: deletePayment, vatReport: vatReport,
-    toCSV: toCSV, parseCSV: parseCSV, dashboard: dashboard, inPeriod: inPeriod, byDateThenNo: byDateThenNo,
+    VERSION: APP_VERSION, toCSV: toCSV, parseCSV: parseCSV, dashboard: dashboard, inPeriod: inPeriod, byDateThenNo: byDateThenNo,
     defaultWarehouses: defaultWarehouses, warehouses: warehouses, whById: whById, defaultWhId: defaultWhId,
     whName: whName, whCode: whCode, whOfKind: whOfKind, stockByWh: stockByWh, whValue: whValue, WH_KINDS: WH_KINDS,
     tomb: tomb, whSetQty: whSetQty,
