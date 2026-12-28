@@ -308,3 +308,7 @@ tr.total-row td { font-weight: 700; background: #faf8f3; }
 .selcol { width: 34px; text-align: center !important; }
 .selcol input { width: 18px; height: 18px; accent-color: #b08a2e; }
 .selbar .btn[disabled] { opacity: .45; }
+
+/* جداول الملخص: العمود الأول يلتف والأرقام ما تتقطعش */
+table.tbl td:first-child { white-space: normal; }
+table.tbl td.num, table.tbl th.num { white-space: nowrap; }
