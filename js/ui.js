@@ -783,6 +783,7 @@
             sel.value = cur;
             var inp = comboInputFor(sel), op = sel.options[sel.selectedIndex];
             if (inp && op) inp.value = op.textContent;
+            syncLineCode(sel);
           });
         }
         var whEl = $('[name=wh]', root);
@@ -796,11 +797,20 @@
           var u = it ? C.unitsOf(it) : ['pc'];
           return u.map(function (k) { return [k, C.UNITS[k].label]; });
         }
+        function syncLineCode(sel) {
+          var row = sel.closest('.line-row');
+          var chip = row && row.querySelector('.liCode');
+          if (!chip) return;
+          var it = C.itemById(db, sel.value);
+          chip.textContent = it ? (it.code || '') : '';
+        }
         function addLine(line) {
           var row = document.createElement('div');
           row.className = 'line-row inv';
           var it0 = line ? C.itemById(db, line.itemId) : null;
-          row.innerHTML = select('liItem', itemOptsFor($('[name=wh]', root).value), line ? line.itemId : '') +
+          var lineCode = it0 ? (it0.code || '') : '';
+          row.innerHTML = '<div class="li-cell">' + select('liItem', itemOptsFor($('[name=wh]', root).value), line ? line.itemId : '') +
+            '<div class="liCode">' + esc(lineCode) + '</div></div>' +
             '<input class="liQty num-in" inputmode="decimal" value="' + (line ? C.qty(line.qty) : '1') + '">' +
             select('liUnit', unitOpts(it0), it0 ? C.unitCode(it0.unit) : 'pc') +
             '<input class="liPrice num-in" inputmode="decimal" value="' + (line ? money(line.price) : '0') + '">' +
@@ -809,6 +819,7 @@
           linesBox.appendChild(row);
           var sel = $('.liItem', row);
           sel.addEventListener('change', function () {
+            syncLineCode(sel);
             var it = C.itemById(db, sel.value);
             if (it) {
               var us = $('.liUnit', row);
@@ -831,7 +842,7 @@
             var uEl = $('.liUnit', row);
             var u = uEl ? uEl.value : (it ? it.unit : 'pc');
             return {
-              itemId: itemId, name: it ? it.name : '',
+              itemId: itemId, name: it ? it.name : '', code: it ? (it.code || '') : '',
               qty: C.toItemQty(it || {}, C.num($('.liQty', row).value), u),
               price: C.toItemPrice(it || {}, C.num($('.liPrice', row).value), u),
               vat: C.num($('.liVat', row).value),
@@ -927,16 +938,21 @@
   }
 
   /* فاتورة: عرض/طباعة */
+  function itemCode(itemId, line) {
+    var it = C.itemById(App.db, itemId);
+    if (it && it.code) return it.code;
+    return (line && line.code) || '';
+  }
   function invoicePrintHTML(inv) {
     var t = inv.totals || C.invoiceTotals(inv);
     var rows = inv.items.map(function (l, i) {
-      return '<tr><td>' + (i + 1) + '</td><td>' + esc(l.name || itemName(l.itemId)) + '</td>' +
+      return '<tr><td>' + (i + 1) + '</td><td>' + esc(itemCode(l.itemId, l)) + '</td><td>' + esc(l.name || itemName(l.itemId)) + '</td>' +
         '<td class="num">' + C.qty(l.qty) + '</td><td class="num">' + money(l.price) + '</td>' +
         '<td class="num">' + money(l.qty * l.price) + '</td><td class="num">' + C.num(l.vat) + '%</td></tr>';
     }).join('');
     return docHead(C.INV_TYPES[inv.type].label + ' رقم ' + inv.no,
       'التاريخ: ' + C.fmtDate(inv.date) + '<br>' + (inv.type === 'sale' || inv.type === 'sale_return' ? 'العميل: ' : 'المورد: ') + esc(inv.partyName || partyName(inv.partyId))) +
-      '<table><thead><tr><th>#</th><th>الصنف</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th><th>ض%</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+      '<table><thead><tr><th>#</th><th>الكود</th><th>الصنف</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th><th>ض%</th></tr></thead><tbody>' + rows + '</tbody></table>' +
       '<div style="margin-top:10px;width:280px;margin-right:auto">' +
       '<div style="display:flex;justify-content:space-between"><span>الإجمالي قبل الخصم</span><span class="num">' + money(t.subtotal + C.num(inv.discount)) + '</span></div>' +
       (C.num(inv.discount) ? '<div style="display:flex;justify-content:space-between"><span>خصم</span><span class="num">' + money(inv.discount) + '</span></div>' : '') +
@@ -1554,9 +1570,9 @@
       '<div>' + pill(inv.type) + ' • ' + esc(inv.partyName || partyName(inv.partyId) || '—') + '</div>' +
       '<div style="margin-top:8px;font-size:14px">الإجمالي: <b>' + money(t.total) + ' ' + cur() + '</b></div>' +
       '</div></div>' +
-      '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الصنف</th><th class="num">كمية</th><th class="num">سعر</th><th class="num">إجمالي</th></tr></thead><tbody>' +
+      '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الكود</th><th>الصنف</th><th class="num">كمية</th><th class="num">سعر</th><th class="num">إجمالي</th></tr></thead><tbody>' +
       inv.items.map(function (l) {
-        return '<tr><td>' + esc(l.name || itemName(l.itemId)) + '</td><td class="num">' + C.qty(l.qty) + '</td><td class="num">' + money(l.price) + '</td><td class="num">' + money(l.qty * l.price) + '</td></tr>';
+        return '<tr><td>' + esc(itemCode(l.itemId, l)) + '</td><td>' + esc(l.name || itemName(l.itemId)) + '</td><td class="num">' + C.qty(l.qty) + '</td><td class="num">' + money(l.price) + '</td><td class="num">' + money(l.qty * l.price) + '</td></tr>';
       }).join('') + '</tbody></table></div>' +
       '<div class="btn-row" style="margin-top:12px">' +
       '<button class="btn primary" data-print>طباعة / PDF</button>' +

@@ -366,7 +366,7 @@
     function headCols() {
       return (type ? [] : ['النوع']).concat(['رقم الفاتورة', 'التاريخ', 'الطرف', 'المخزن', 'الخصم', 'ملاحظات']);
     }
-    function lineCols() { return ['رقم الفاتورة', 'الصنف', 'الكمية', 'الوحدة', 'السعر', 'الضريبة %']; }
+    function lineCols() { return ['رقم الفاتورة', 'كود الصنف', 'الصنف', 'الكمية', 'الوحدة', 'السعر', 'الضريبة %']; }
     function partyOf(inv) {
       return inv.partyName || (C.partyById ? (C.partyById(db(), inv.partyId) || {}).name : '') || '';
     }
@@ -378,6 +378,7 @@
         no: SAMPLE_NO[type] || 'INV-1001',
         party: party ? party.name : (isSale ? 'محل عطور النور' : 'مورد الزيوت'),
         item: item ? item.name : 'برفان عود رويال 50 مل',
+        itemCode: item ? (item.code || '') : 'FIN-001',
         itemUnit: item ? C.unitLabel(item.unit) : 'قطعة',
         price: item ? C.num(item.cost || item.salePrice || 0) : 850
       };
@@ -392,19 +393,19 @@
           head.push((type ? [] : [INV_AR[inv.type] || inv.type]).concat([inv.no, C.fmtDate(inv.date), partyOf(inv), C.whName(db(), inv.wh), C.num(inv.discount), inv.notes || '']));
           inv.items.forEach(function (l) {
             var it = C.itemById(db(), l.itemId) || {};
-            lines.push([inv.no, it.name || l.name, C.num(l.qty), C.unitLabel(it.unit), C.num(l.price), C.num(l.vat)]);
+            lines.push([inv.no, it.code || l.code || '', it.name || l.name, C.num(l.qty), C.unitLabel(it.unit), C.num(l.price), C.num(l.vat)]);
           });
         });
         return [
           { name: label.slice(0, 31), aoa: head, widths: (type ? [14, 12, 26, 18, 10, 26] : [14, 14, 12, 26, 18, 10, 26]) },
-          { name: 'البنود', aoa: lines, widths: [14, 30, 10, 10, 12, 10] }
+          { name: 'البنود', aoa: lines, widths: [14, 12, 30, 10, 10, 12, 10] }
         ];
       },
       template: function () {
         var sm = sample();
         var head = [headCols()];
         head.push((type ? [] : [label]).concat([sm.no, '25/12/2026', sm.party, C.whName(db(), C.defaultWhId(db)), 0, '']));
-        var lines = [lineCols(), [sm.no, sm.item, 2, sm.itemUnit, sm.price, 14]];
+        var lines = [lineCols(), [sm.no, sm.itemCode, sm.item, 2, sm.itemUnit, sm.price, 14]];
         var help = [['إزاي تستخدم الملف ده'], ['']];
         if (type === 'sale') help = help.concat([
           ['1) املا صف في شيت «' + label + '» لكل فاتورة، وسطر في شيت «البنود» لكل صنف.'],
@@ -435,7 +436,7 @@
         else help = help.concat([['الملف ده فيه كل أنواع الفواتير مع بعض — عمود «النوع» هو اللي بيحدد نوع كل فاتورة.']]);
         return [
           { name: label.slice(0, 31), aoa: head, widths: (type ? [14, 12, 26, 18, 10, 26] : [14, 14, 12, 26, 18, 10, 26]) },
-          { name: 'البنود', aoa: lines, widths: [14, 30, 10, 10, 12, 10] },
+          { name: 'البنود', aoa: lines, widths: [14, 12, 30, 10, 10, 12, 10] },
           { name: 'تعليمات', aoa: help, widths: [90] }
         ];
       },
@@ -463,8 +464,9 @@
         var seenNames = {}, toCreate = [], matched = [];
         lines.slice(1).forEach(function (r, idx) {
           var itemName = cell(r, lh, ['الصنف', 'اسم الصنف']);
-          if (!itemName) return;
-          var found = findItem(itemName);
+          var itemCode = cell(r, lh, ['كود الصنف', 'الكود']);
+          if (!itemName && !itemCode) return;
+          var found = (itemCode && findItem(itemCode)) || findItem(itemName);
           if (found && found.ambiguous) {
             n.errors.push('السطر ' + (idx + 2) + ': فيه أكتر من صنف مطابق لـ «' + itemName + '» — ' +
               found.ambiguous.map(function (x) { return x.name; }).join('، ') + '. اكتب الاسم بالظبط زي ما هو في المخزون.');
@@ -496,7 +498,8 @@
           var no = cell(r, lh, ['رقم الفاتورة', 'الفاتورة', 'رقم الإشعار']);
           if (!no) return;
           var itemName = cell(r, lh, ['الصنف', 'اسم الصنف']);
-          var f = findItem(itemName);
+          var itemCode = cell(r, lh, ['كود الصنف', 'الكود']);
+          var f = (itemCode && findItem(itemCode)) || findItem(itemName);
           if (f && f.ambiguous) {
             n.errors.push('السطر ' + (idx + 2) + ': فيه أكتر من صنف مطابق لـ «' + itemName + '» — ' +
               f.ambiguous.map(function (x) { return x.name; }).join('، '));
