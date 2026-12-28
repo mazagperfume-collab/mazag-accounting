@@ -758,7 +758,8 @@
       fld('التاريخ', dateInput('date', inv ? inv.date : today())) +
       '</div>' +
       fld('رقم الفاتورة', autoInput('no', inv ? inv.no : C.peekNo(db, t, invPrefix(t)), 'بيتولّد تلقائي — تقدر تغيّره'), 'الترقيم بالتسلسل، وتقدر تعدّله لو الرقم اتكرر بعد المزامنة') +
-      fld('المخزن', select('wh', nameOpts(C.warehouses(db), '— اختر المخزن —'), inv ? (inv.wh || C.defaultWhId(db)) : C.defaultWhId(db))) +
+      fld('المخزن', select('wh', nameOpts(C.warehouses(db), '— اختر المخزن —'), inv ? (inv.wh || C.defaultWhId(db)) : C.defaultWhId(db)),
+        'البيع بيخرج من المخزن ده. الشراء بيدخل مخزن كل صنف نفسه (الزيت في مخزن الزيوت…) إلا لو اخترت مخزن من نوعه.') +
       fld(isSale ? 'العميل' : 'المورد',
         '<div style="display:flex;gap:6px"><div style="flex:1">' + select('partyId', partyOpts, inv ? inv.partyId : '') + '</div>' +
         '<button class="btn sm" data-addparty="1">+ جديد</button></div>') +
@@ -1041,7 +1042,8 @@
       '<button class="btn sm" data-stock="out">صرف مخزون</button>' +
       '<button class="btn sm" data-stock="count">جرد</button>' +
       (it ? '<button class="btn sm danger" data-del>حذف الصنف</button>' : '') +
-      '</div>';
+      '</div>' +
+      (it ? itemMovesHTML(it) : '');
     openModal(it ? 'تعديل صنف' : 'صنف جديد', body, {
       onSave: function (root) {
         var f = readForm(root);
@@ -1084,6 +1086,29 @@
         });
       }
     });
+  }
+
+  /* حركة الصنف: من فين الرصيد زاد أو قل — كل فاتورة شراء/بيع/تحويل/تصنيع/جرد بسطر */
+  var MOVE_LABEL = {
+    purchase: 'شراء', sale: 'بيع', purchase_return: 'مرتجع شراء', sale_return: 'مرتجع بيع',
+    transfer: 'تحويل', production: 'تصنيع', count: 'جرد', in: 'إضافة', out: 'صرف'
+  };
+  function itemMovesHTML(it) {
+    var db = App.db;
+    var moves = (db.moves || []).filter(function (m) { return m.itemId === it.id; })
+      .sort(function (a, b) { return String(b.date).localeCompare(String(a.date)) || (b.updatedAt || 0) - (a.updatedAt || 0); });
+    var shown = moves.slice(0, 25);
+    var rows = shown.map(function (m) {
+      var q = C.num(m.qty);
+      return '<tr><td>' + C.fmtDate(m.date) + '</td><td>' + esc(MOVE_LABEL[m.type] || m.type || 'حركة') + '</td>' +
+        '<td>' + esc(C.whName(db, m.wh) || '—') + '</td>' +
+        '<td class="num" style="color:' + (q < 0 ? 'var(--red)' : 'var(--green)') + '">' + (q > 0 ? '+' : '') + C.qty(q) + '</td>' +
+        '<td class="num hide-sm">' + money(m.cost) + '</td><td>' + esc(m.ref || '') + '</td></tr>';
+    }).join('');
+    return '<div class="sec" style="margin-top:14px">حركة الصنف في المخازن</div>' +
+      (shown.length ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>التاريخ</th><th>النوع</th><th>المخزن</th><th class="num">الكمية</th><th class="num hide-sm">التكلفة</th><th>المرجع</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+        : '<div class="hint">مفيش حركات لسه — أول فاتورة شراء أو تصنيع هتظهر هنا.</div>') +
+      (moves.length > 25 ? '<div class="hint">بيظهر آخر 25 حركة من ' + moves.length + '</div>' : '');
   }
 
   function openStockMove(item, kind) {

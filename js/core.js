@@ -6,7 +6,7 @@
   'use strict';
 
   /* رقم إصدار التطبيق — بيتحدث مع كل نشر (نفس رقم الكاش في sw.js و?v= في index.html) */
-  var APP_VERSION = '1.9.13';
+  var APP_VERSION = '1.9.14';
 
   /* ---------- أدوات عامة ---------- */
   function uid(p) {
@@ -705,6 +705,12 @@
       var lineWh = l.wh || inv.wh || defaultWhId(db);
       // لو الفاتورة بتخرج صنف من مخزن مفيهوش رصيد كفاية، نسحبه من مخزن الصنف الأساسي بدل ما الرصيد يبقى سالب
       if (direction < 0 && it.wh && lineWh !== it.wh && stockOf(db, it.id, lineWh) < num(l.qty)) lineWh = it.wh;
+      // شراء/مرتجع شراء: الدخول يتحط في مخزن الصنف نفسه، إلا لو المخزن المختار من نوع الصنف فعلاً
+      if (direction > 0 && it.wh && lineWh !== it.wh) {
+        var chosen = whById(db, lineWh);
+        var chosenFits = chosen && chosen.kind !== 'main' && whAllowsItem(db, lineWh, it);
+        if (!chosenFits) lineWh = it.wh;
+      }
       addMove(db, {
         date: inv.date, itemId: l.itemId, qty: r2(num(l.qty) * direction), cost: cost,
         wh: lineWh,
