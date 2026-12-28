@@ -6,7 +6,7 @@
   'use strict';
 
   /* رقم إصدار التطبيق — بيتحدث مع كل نشر (نفس رقم الكاش في sw.js و?v= في index.html) */
-  var APP_VERSION = '1.9.16';
+  var APP_VERSION = '1.9.17';
 
   /* ---------- أدوات عامة ---------- */
   function uid(p) {
@@ -972,9 +972,15 @@
       var need = Math.round(r.qty * factor * w * 1000) / 1000;
       // المتاح = إجمالي رصيد الصنف في كل المخازن (المكوّن ممكن يكون في أي مخزن)
       var have = stockOf(db, r.itemId);
+      // توزيع الرصيد على المخازن (عشان يبان الرصيد فين)
+      var byWh = [];
+      (db.warehouses || []).forEach(function (w) {
+        var q = stockOf(db, r.itemId, w.id);
+        if (Math.abs(q) > 0.0001) byWh.push({ id: w.id, name: w.name, qty: q });
+      });
       return {
         itemId: r.itemId, name: r.name, unit: it.unit, need: need, wh: it.wh || null,
-        have: have, cost: r.cost, line: r2(need * r.cost),
+        have: have, byWh: byWh, cost: r.cost, line: r2(need * r.cost),
         short: Math.max(0, Math.round((need - have) * 1000) / 1000)
       };
     });
