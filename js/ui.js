@@ -10,7 +10,7 @@
   /* ---------- تخزين ---------- */
   function normalize(db) {
     var base = C.emptyDb();
-    ['accounts', 'entries', 'invoices', 'items', 'moves', 'parties', 'payments', 'cash', 'recipes', 'productions', 'warehouses', 'transfers'].forEach(function (k) {
+    ['accounts', 'entries', 'invoices', 'items', 'moves', 'parties', 'payments', 'cash', 'recipes', 'productions', 'warehouses', 'transfers', 'tombstones'].forEach(function (k) {
       if (!Array.isArray(db[k])) db[k] = base[k];
     });
     if (!db.warehouses.length) db.warehouses = C.defaultWarehouses();
@@ -537,6 +537,7 @@
       fld('نوع الفاتورة', select('type', Object.keys(C.INV_TYPES).map(function (k) { return [k, C.INV_TYPES[k].label]; }), t)) +
       fld('التاريخ', dateInput('date', inv ? inv.date : today())) +
       '</div>' +
+      (inv ? fld('رقم الفاتورة', input('no', inv.no), 'تقدر تغيّره لو الرقم اتكرر بعد المزامنة') : '') +
       fld('المخزن', select('wh', C.warehouses(db).map(function (w) { return [w.id, w.name]; }), inv ? (inv.wh || C.defaultWhId(db)) : C.defaultWhId(db))) +
       fld(isSale ? 'العميل' : 'المورد',
         '<div style="display:flex;gap:6px"><div style="flex:1">' + select('partyId', partyOpts, inv ? inv.partyId : '') + '</div>' +
@@ -676,7 +677,7 @@
         var whId = f.wh;
         if (!whId && f.wh_new) { var nw = ensureWarehouse(db, f.wh_new); if (nw) whId = nw.id; }
         var obj = {
-          id: inv ? inv.id : null, no: inv ? inv.no : null, type: f.type, date: f.date,
+          id: inv ? inv.id : null, no: (inv && f.no ? f.no.trim() : (inv ? inv.no : null)), type: f.type, date: f.date,
           wh: whId || C.defaultWhId(db),
           partyId: f.partyId, partyName: partyName(f.partyId), items: lines,
           discount: C.num($('#disc', root).value), notes: f.notes
@@ -795,6 +796,7 @@
             var used = db.invoices.some(function (inv) { return inv.items.some(function (l) { return l.itemId === it.id; }); });
             confirmBox(used ? 'الصنف ده مستخدم في فواتير. حذفه هيشيل حركاته من المخزون. متأكد؟' : 'تأكيد حذف الصنف؟', function () {
               db.items = db.items.filter(function (x) { return x.id !== it.id; });
+              C.tomb(db, 'items', it.id);
               db.moves = db.moves.filter(function (m) { return m.itemId !== it.id; });
               save(); toast('اتحذف');
             });
@@ -929,6 +931,7 @@
           b.onclick = function () {
             confirmBox('حذف ' + esc(p.name) + '؟ الحركات المرتبطة هتفضل في القيود.', function () {
               db.parties = db.parties.filter(function (x) { return x.id !== p.id; });
+              C.tomb(db, 'parties', p.id);
               save(); toast('اتحذف');
             });
           };
@@ -1040,6 +1043,7 @@
           b.onclick = function () {
             confirmBox('حذف ' + esc(c.name) + '؟', function () {
               db.cash = db.cash.filter(function (x) { return x.id !== c.id; });
+              C.tomb(db, 'cash', c.id);
               save(); toast('اتحذف');
             });
           };
@@ -1203,6 +1207,7 @@
           b.onclick = function () {
             confirmBox('حذف القيد ' + esc(e.desc) + '؟', function () {
               db.entries = db.entries.filter(function (x) { return x.id !== e.id; });
+              C.tomb(db, 'entries', e.id);
               save(); toast('اتحذف');
             });
           };
@@ -2051,6 +2056,7 @@
           b.onclick = function () {
             confirmBox('حذف التركيبة؟', function () {
               db.recipes = db.recipes.filter(function (x) { return x.id !== r.id; });
+              C.tomb(db, 'recipes', r.id);
               save(); toast('اتحذفت');
             });
           };
@@ -2342,7 +2348,13 @@
       window.Sync.sync(App.db).then(function (r) { if (!r.error) render(); });
     };
     if (window.Sync) window.Sync.onState(function (st) { updateSyncBadge(); var m = $('#syncMsg'); if (m) m.textContent = st.msg; });
-    App.onSynced = function () { render(); };
+    App.onSynced = function (total, dups) {
+      render();
+      if (dups && dups.length) {
+        alertPanel('المزامنة تمت بس فيه تكرار محتاج مراجعة',
+          dups.slice(0, 8).join('\n') + '\n\nده بيحصل لو جهازين أنشأوا نفس الرقم قبل ما يتزامنوا. غيّر رقم واحد منهم من شاشته.');
+      }
+    };
     route();
     if (window.Sync && window.Sync.enabled()) window.Sync.sync(App.db);
   }

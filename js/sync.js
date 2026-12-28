@@ -5,7 +5,7 @@
 (function (root) {
   'use strict';
 
-  var COLLS = ['accounts', 'entries', 'invoices', 'items', 'moves', 'parties', 'payments', 'cash', 'recipes', 'productions', 'warehouses', 'transfers', 'settings'];
+  var COLLS = ['accounts', 'entries', 'invoices', 'items', 'moves', 'parties', 'payments', 'cash', 'recipes', 'productions', 'warehouses', 'transfers', 'tombstones', 'settings'];
   var state = { busy: false, msg: 'محلي', last: 0, error: '' };
   var listeners = [];
 
@@ -84,6 +84,69 @@
     return { list: out, added: added, updated: updated };
   }
 
+  /* ---------- الحذف والمجاميع والترقيم بعد الدمج ---------- */
+  function applyTombstones(db) {
+    var tombs = db.tombstones || [];
+    var removed = 0;
+    tombs.forEach(function (t) {
+      if (!t || !t.coll || !t.recId) return;
+      var list = db[t.coll];
+      if (!Array.isArray(list)) return;
+      var before = list.length;
+      db[t.coll] = list.filter(function (r) { return !(r && r.id === t.recId); });
+      removed += before - db[t.coll].length;
+    });
+    return removed;
+  }
+
+  // بعد الدمج: نرفّع عدّادات الترقيم لفوق آخر رقم موجود في أي جهاز
+  function recount(db) {
+    function maxNum(arr) {
+      var m = 0;
+      (arr || []).forEach(function (r) {
+        var no = String((r && r.no) || '');
+        var tail = no.split('-').pop();
+        var n = parseInt(String(tail).replace(/\D/g, ''), 10);
+        if (n > m) m = n;
+      });
+      return m;
+    }
+    db.counters = db.counters || {};
+    function bump(kind, arr) {
+      var m = maxNum(arr);
+      if (m > (db.counters[kind] || 0)) db.counters[kind] = m;
+    }
+    var byType = {};
+    (db.invoices || []).forEach(function (i) { (byType[i.type] = byType[i.type] || []).push(i); });
+    Object.keys(byType).forEach(function (t) { bump(t, byType[t]); });
+    bump('entry', db.entries);
+    bump('pay', db.payments);
+    bump('transfer', db.transfers);
+    bump('production', db.productions);
+  }
+
+  // تكرارات بعد الدمج (جهازين أنشأوا نفس الرقم) — بننبّه بدل ما نغيّر رقم مستند مطبوع
+  function findDups(db) {
+    var out = [];
+    function scan(arr, key, label) {
+      var seen = {};
+      (arr || []).forEach(function (r) {
+        var v = String((r && r[key]) || '').trim().toUpperCase();
+        if (!v) return;
+        (seen[v] = seen[v] || []).push(r);
+      });
+      Object.keys(seen).forEach(function (v) {
+        if (seen[v].length > 1) {
+          out.push(label + ' ' + v + ' متكرر ' + seen[v].length + ' مرات');
+        }
+      });
+    }
+    scan(db.invoices, 'no', 'رقم فاتورة');
+    scan(db.items, 'code', 'كود صنف');
+    scan(db.accounts, 'code', 'كود حساب');
+    return out;
+  }
+
   /* ---------- سحب ---------- */
   function pull(db) {
     var c = cfg();
@@ -111,7 +174,12 @@
           return null;
         })
         .catch(function (e) { results.error = e.message; });
-    })).then(function () { return results; });
+    })).then(function () {
+      results.removed = applyTombstones(db);
+      recount(db);
+      results.dups = findDups(db);
+      return results;
+    });
   }
 
   /* ---------- دفع ---------- */
@@ -164,8 +232,9 @@
           if (r1.error || r2.error) setMsg('خطأ: ' + (r1.error || r2.error), true);
           else setMsg(msg);
           state.busy = false;
-          if (root.App && root.App.onSynced) root.App.onSynced(total);
-          return { added: r1.added, updated: r1.updated, pushed: r2.pushed };
+          var dups = r1.dups || [];
+          if (root.App && root.App.onSynced) root.App.onSynced(total, dups);
+          return { added: r1.added, updated: r1.updated, pushed: r2.pushed, removed: r1.removed, dups: dups };
         });
       })
       .catch(function (e) {

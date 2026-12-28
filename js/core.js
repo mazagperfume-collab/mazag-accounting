@@ -126,7 +126,7 @@
       version: 1,
       accounts: [], entries: [], invoices: [], items: [], moves: [],
       parties: [], payments: [], cash: [], recipes: [], productions: [],
-      warehouses: [], transfers: [], settings: {}, counters: {}
+      warehouses: [], transfers: [], tombstones: [], settings: {}, counters: {}
     };
     CHART.forEach(function (c) {
       db.accounts.push({
@@ -194,6 +194,17 @@
     k++; db.counters[kind] = k;
     var year = new Date().getFullYear();
     return (prefix || '') + year + '-' + String(k).padStart(4, '0');
+  }
+  // علامة حذف عشان الحذف يتزامن بين الأجهزة (مش يرجع تاني بعد السحب)
+  function tomb(db, coll, id) {
+    if (!db || !coll || !id) return;
+    db.tombstones = db.tombstones || [];
+    var key = coll + ':' + id;
+    var ex = db.tombstones.filter(function (t) { return t.id === key; })[0];
+    if (ex) { ex.updatedAt = Date.now(); return ex; }
+    var t = { id: key, coll: coll, recId: id, updatedAt: Date.now() };
+    db.tombstones.push(t);
+    return t;
   }
   function normCode(v) { return String(v == null ? '' : v).trim().toUpperCase(); }
   // تطبيع اسم عربي/لاتيني للمقارنة: تشكيل، همزات، ى/ي، ة/ه، تطويل، مسافات، حالة الحروف
@@ -286,6 +297,7 @@
   function deleteTransfer(db, id) {
     db.moves = (db.moves || []).filter(function (m) { return m.source !== id; });
     db.transfers = (db.transfers || []).filter(function (t) { return t.id !== id; });
+    tomb(db, 'transfers', id);
   }
   function finishProduction(db, id, toWh) {
     var pr = (db.productions || []).filter(function (x) { return x.id === id; })[0];
@@ -639,6 +651,7 @@
     removeEntriesBySource(db, 'invoice', id);
     db.moves = db.moves.filter(function (m) { return m.source !== id; });
     db.invoices = db.invoices.filter(function (i) { return i.id !== id; });
+    tomb(db, 'invoices', id);
   }
 
   /* ---------- الخزينة والبنك ---------- */
@@ -689,6 +702,7 @@
   function deletePayment(db, id) {
     removeEntriesBySource(db, 'payment', id);
     db.payments = db.payments.filter(function (p) { return p.id !== id; });
+    tomb(db, 'payments', id);
   }
 
   /* ---------- الضريبة ---------- */
@@ -934,6 +948,7 @@
     removeEntriesBySource(db, 'production', id);
     db.moves = db.moves.filter(function (m) { return m.source !== id; });
     db.productions = (db.productions || []).filter(function (p) { return p.id !== id; });
+    tomb(db, 'productions', id);
   }
 
   function recipeMargin(db, recipe) {
@@ -1031,6 +1046,7 @@
     toCSV: toCSV, parseCSV: parseCSV, dashboard: dashboard, inPeriod: inPeriod, byDateThenNo: byDateThenNo,
     defaultWarehouses: defaultWarehouses, warehouses: warehouses, whById: whById, defaultWhId: defaultWhId,
     whName: whName, whOfKind: whOfKind, stockByWh: stockByWh, whValue: whValue, WH_KINDS: WH_KINDS,
+    tomb: tomb,
     normCode: normCode, dupCode: dupCode, normName: normName, findItemsByName: findItemsByName,
     saveTransfer: saveTransfer, deleteTransfer: deleteTransfer, finishProduction: finishProduction,
     UNITS: UNITS, unitCode: unitCode, unitLabel: unitLabel, unitFamily: unitFamily, unitFactor: unitFactor,
