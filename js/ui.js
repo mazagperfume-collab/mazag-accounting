@@ -743,9 +743,12 @@
 
     var partyOpts = nameOpts(parties, '— اختر —');
     // أصناف المخزن المختار بس (مخزن الزيوت = زيوت، وهكذا)
-    function itemOptsFor(whId) {
+    function itemOptsFor(whId, keepIds) {
       var w = whId ? C.whById(db, whId) : null;
-      var list = items.filter(function (i) { return !w || C.whAllowsItem(db, w.id, i); });
+      var keep = keepIds || {};
+      // بنسيب أي صنف مستخدم في الفاتورة نفسها ظاهر في القايمة حتى لو مش من نوع المخزن
+      if (inv && inv.items) inv.items.forEach(function (l) { if (l.itemId) keep[l.itemId] = 1; });
+      var list = items.filter(function (i) { return !w || C.whAllowsItem(db, w.id, i) || keep[i.id]; });
       if (!list.length) list = items; // مخزن مفيهوش أصناف من نوعه: نعرض الكل بدل قايمة فاضية
       return nameOpts(list, '— اختر الصنف —');
     }
@@ -773,8 +776,13 @@
     var m = openModal(inv ? 'تعديل ' + C.INV_TYPES[t].label + ' ' + inv.no : 'فاتورة جديدة', body, {
       okText: 'حفظ',
       after: function (root) {
+        function currentIds() {
+          var ids = {};
+          $$('.liItem', root).forEach(function (sel) { if (sel.value) ids[sel.value] = 1; });
+          return ids;
+        }
         function refreshItemLists() {
-          var opts = itemOptsFor($('[name=wh]', root).value);
+          var opts = itemOptsFor($('[name=wh]', root).value, currentIds());
           $$('.liItem', root).forEach(function (sel) {
             var cur = sel.value;
             sel.innerHTML = opts.map(function (o) {
@@ -809,7 +817,9 @@
           row.className = 'line-row inv';
           var it0 = line ? C.itemById(db, line.itemId) : null;
           var lineCode = it0 ? (it0.code || '') : '';
-          row.innerHTML = '<div class="li-cell">' + select('liItem', itemOptsFor($('[name=wh]', root).value), line ? line.itemId : '') +
+          var keepIds = currentIds();
+          if (line && line.itemId) keepIds[line.itemId] = 1;
+          row.innerHTML = '<div class="li-cell">' + select('liItem', itemOptsFor($('[name=wh]', root).value, keepIds), line ? line.itemId : '') +
             '<div class="liCode">' + esc(lineCode) + '</div></div>' +
             '<input class="liQty num-in" inputmode="decimal" value="' + (line ? C.qty(line.qty) : '1') + '">' +
             select('liUnit', unitOpts(it0), it0 ? C.unitCode(it0.unit) : 'pc') +
