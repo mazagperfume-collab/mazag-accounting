@@ -1058,6 +1058,8 @@
     var u = C.unitLabel(it.unit);
     var qf = function (v) { return C.qty(v) + ' ' + u; };
     var catLabel = (C.ITEM_CATS.find(function (c) { return c[0] === it.cat; }) || ['', 'أخرى'])[1];
+    var rec = (db.recipes || []).filter(function (x) { return x.productId === it.id; })[0];
+    var mg = rec ? C.recipeMargin(db, rec) : null;
     var row = function (k, v) { return '<tr><th>' + esc(k) + '</th><td>' + v + '</td></tr>'; };
     var dist = C.warehouses(db).filter(function (w) { return Math.abs(C.num(by[w.id])) > 0.0001; });
     var distHTML = dist.length
@@ -1094,6 +1096,7 @@
       row('مخزن الصنف', esc(C.whName(db, C.itemHomeWh(db, it)) || '—')) +
       row('الرصيد الحالي', '<b>' + qf(io.balance) + '</b>') +
       row('وارد / صادر', qf(io.inQ) + ' / ' + qf(io.outQ)) +
+      (mg ? row('الربح / نسبة الربح', money(mg.profit) + ' ' + cur() + ' • ' + C.qty(mg.margin) + '%') : '') +
       row('قيمة الرصيد', money(io.balance * C.num(it.cost)) + ' ' + cur()) +
       '</tbody></table>' +
       '<div class="sec">التوزيع على المخازن</div>' + distHTML +
@@ -1196,7 +1199,9 @@
   /* حركة الصنف: من فين الرصيد زاد أو قل — كل فاتورة شراء/بيع/تحويل/تصنيع/جرد بسطر */
   var MOVE_LABEL = {
     purchase: 'شراء', sale: 'بيع', purchase_return: 'مرتجع شراء', sale_return: 'مرتجع بيع',
-    transfer: 'تحويل', production: 'تصنيع', count: 'جرد', in: 'إضافة', out: 'صرف'
+    transfer: 'تحويل', transfer_in: 'تحويل داخل', transfer_out: 'تحويل خارج',
+    production: 'تصنيع', production_in: 'تصنيع داخل', production_out: 'تصنيع خارج',
+    count: 'جرد', in: 'إضافة', out: 'صرف'
   };
   function itemMovesHTML(it) {
     var db = App.db;
@@ -2339,11 +2344,14 @@
       fld('الناتج من التركيبة', input('outputQty', r ? r.outputQty : 1, { num: true }), 'عدد الوحدات') +
       fld('الهالك %', input('wastePct', r ? r.wastePct : 0, { num: true }), 'زيادة على المكونات') +
       '</div>' +
+      fld('سعر البيع للوحدة', input('salePrice', r ? C.num((C.itemById(db, r.productId) || {}).salePrice) : '', { num: true }), 'سعر بيع المنتج النهائي — بيتحفظ على الصنف نفسه وبانعكس في الفواتير وكارت الصنف') +
       '<div class="field"><label>المكونات</label><div class="lines" id="rLines"></div>' +
       '<button class="btn sm" id="addComp" style="margin-top:8px">+ مكوّن (زجاجة، غطاء، بخاخ…)</button>' +
       '<button class="btn sm" id="remix" style="margin-top:8px;margin-right:6px">إعادة حساب النسبة</button></div>' +
       '<div class="totbox"><div class="row"><span>تكلفة الدفعة</span><span id="rTot">0.00</span></div>' +
-      '<div class="row total"><span>تكلفة الوحدة</span><span id="rUnit">0.00</span></div></div>' +
+      '<div class="row"><span>تكلفة الوحدة</span><span id="rUnit">0.00</span></div>' +
+      '<div class="row"><span>سعر البيع للوحدة</span><span id="rPrice">0.00</span></div>' +
+      '<div class="row total"><span>الربح / نسبة الربح</span><span id="rProfit">0.00</span></div></div>' +
       '<div class="err" id="rErr"></div>';
     openModal(r ? 'تعديل تركيبة' : 'تركيبة جديدة', body, {
       onSave: function (root) {
@@ -2407,6 +2415,12 @@
         if (obj.sizeMl && obj.concPct) C.applyRecipeMix(db, obj);
         obj.updatedAt = Date.now();
         if (!r) db.recipes.push(obj);
+        // سعر البيع المكتوب في التركيبة بيتحفظ على المنتج النهائي نفسه
+        var prodIt = C.itemById(db, obj.productId);
+        if (prodIt && f.salePrice !== '' && f.salePrice !== undefined) {
+          prodIt.salePrice = C.num(f.salePrice);
+          prodIt.updatedAt = Date.now();
+        }
         save();
         toast(madeProduct ? ('اتحفظت التركيبة وعملت المنتج التام ' + madeProduct.name + ' (' + madeProduct.code + ')') : 'اتحفظت التركيبة');
       },
@@ -2425,7 +2439,16 @@
           });
           var out = C.num($('[name=outputQty]', root).value) || 1;
           $('#rTot', root).textContent = money(tot);
-          $('#rUnit', root).textContent = money(tot / out) + ' ' + cur();
+          var unitCost = tot / out;
+          $('#rUnit', root).textContent = money(unitCost) + ' ' + cur();
+          var priceEl = $('[name=salePrice]', root);
+          var price = priceEl ? C.num(priceEl.value) : 0;
+          var profit = C.r2(price - unitCost);
+          var pct = price ? Math.round((profit / price) * 10000) / 100 : 0;
+          $('#rPrice', root).textContent = money(price) + ' ' + cur();
+          var pr = $('#rProfit', root);
+          pr.textContent = money(profit) + ' ' + cur() + ' • ' + C.qty(pct) + '%';
+          pr.style.color = profit >= 0 ? 'var(--green)' : 'var(--red)';
         }
         function findRow(role) {
           return $$('.rrow', box).filter(function (x) { return x.getAttribute('data-role') === role; })[0];
@@ -2526,7 +2549,21 @@
           nameEl.addEventListener('input', function () { nameEl.removeAttribute('data-auto'); });
           nameEl.addEventListener('change', function () { nameEl.removeAttribute('data-auto'); });
         }
-        if (prodEl) prodEl.addEventListener('change', function () { autoName(false); });
+        if (prodEl) prodEl.addEventListener('change', function () {
+          autoName(false);
+          // سعر بيع المنتج المختار بينزل في خانة السعر لوحده
+          var pe = $('[name=salePrice]', root), pi = C.itemById(db, prodEl.value) || {};
+          if (pe && (pe.getAttribute('data-auto') !== '0' || !C.num(pe.value))) {
+            pe.value = C.num(pi.salePrice) ? C.qty(C.num(pi.salePrice)) : '';
+            pe.setAttribute('data-auto', '1');
+          }
+          recalc();
+        });
+        var priceInput = $('[name=salePrice]', root);
+        if (priceInput) {
+          priceInput.addEventListener('input', function () { priceInput.setAttribute('data-auto', '0'); recalc(); });
+          priceInput.addEventListener('change', recalc);
+        }
         if (!r && nameEl && !nameEl.value.trim()) autoName(true);
         var bottleEl = $('[name=bottleItemId]', root);
         if (bottleEl) bottleEl.addEventListener('change', function () {
