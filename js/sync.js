@@ -42,7 +42,9 @@
     var headers = {
       'Authorization': 'Bearer ' + c.token,
       'Accept': 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28'
+      'X-GitHub-Api-Version': '2022-11-28',
+      'Cache-Control': 'no-cache',
+      'Pragma': 'no-cache'
     };
     if (opts.body) headers['Content-Type'] = 'application/json';
     return fetch('https://api.github.com' + path, {
@@ -93,7 +95,10 @@
       var list = db[t.coll];
       if (!Array.isArray(list)) return;
       var before = list.length;
-      db[t.coll] = list.filter(function (r) { return !(r && r.id === t.recId); });
+      db[t.coll] = list.filter(function (r) {
+        if (!r || r.id !== t.recId) return true;
+        return (r.updatedAt || 0) > (t.updatedAt || 0); // تعديل أحدث من الحذف بيكسب
+      });
       removed += before - db[t.coll].length;
     });
     return removed;
@@ -202,7 +207,33 @@
           var sha = cur && cur.sha ? cur.sha : null;
           if (sha && cur.content) {
             var remoteText = b64decode(cur.content);
+            // دمج تاني قبل الكتابة: لو جهاز تاني ضاف حاجة بعد ما سحبنا، تفضل موجودة
+            if (coll !== 'settings') {
+              try {
+                var remoteNow = JSON.parse(remoteText);
+                if (Array.isArray(remoteNow)) {
+                  var merged = mergeList(db[coll] || [], remoteNow, coll);
+                  db[coll] = merged.list;
+                  applyTombstones(db); // المحذوف مايرجعش حتى لو لسه على الريبو
+                  payload = JSON.stringify(db[coll] || [], null, 1);
+                }
+              } catch (e) {}
+            }
             if (remoteText === payload) return null; // مفيش تغيير
+            // كام سجل مختلف عن اللي على الريبو؟
+            try {
+              var remList = JSON.parse(remoteText);
+              if (Array.isArray(remList)) {
+                var remById = {};
+                remList.forEach(function (r) { if (r && r.id) remById[r.id] = r; });
+                (db[coll] || []).forEach(function (r) {
+                  var old = remById[r.id];
+                  if (!old || (r.updatedAt || 0) > (old.updatedAt || 0)) results.records = (results.records || 0) + 1;
+                });
+              }
+            } catch (e) {}
+          } else {
+            results.records = (results.records || 0) + (Array.isArray(db[coll]) ? db[coll].length : 0);
           }
           var body = {
             message: 'مزامنة ' + coll + ' — ' + new Date().toLocaleString('ar-EG'),
@@ -219,22 +250,30 @@
 
   function sync(db) {
     if (!enabled()) { setMsg('المزامنة مش متظبطة'); return Promise.resolve({ skipped: true }); }
-    if (state.busy) return Promise.resolve({ busy: true });
+    if (state.busy) { state.pending = true; return Promise.resolve({ busy: true, queued: true }); }
     state.busy = true;
     setMsg('جاري المزامنة…');
     return pull(db)
       .then(function (r1) {
+        // لو السحب فشل، مانرفعش حاجة — عشان ما نمسحش شغل الجهاز التاني
+        if (r1.error) {
+          state.busy = false;
+          setMsg('خطأ في السحب: ' + r1.error + ' — ماترفعش حاجة', true);
+          return { error: r1.error, pullFailed: true };
+        }
         return push(db).then(function (r2) {
-          var total = (r1.added || 0) + (r1.updated || 0);
+          var down = (r1.added || 0) + (r1.updated || 0);
+          var up = r2.records || 0;
           state.last = Date.now();
-          var msg = 'متزامن ' + new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
-          if (total) msg += ' • ' + total + ' تحديث';
+          var when = new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+          var msg = 'نزل ' + down + ' • طلع ' + up + ' • ' + when;
           if (r1.error || r2.error) setMsg('خطأ: ' + (r1.error || r2.error), true);
           else setMsg(msg);
           state.busy = false;
+          if (state.pending) { state.pending = false; setTimeout(function () { sync(db); }, 300); }
           var dups = r1.dups || [];
-          if (root.App && root.App.onSynced) root.App.onSynced(total, dups);
-          return { added: r1.added, updated: r1.updated, pushed: r2.pushed, removed: r1.removed, dups: dups };
+          if (root.App && root.App.onSynced) root.App.onSynced(down, dups, { down: down, up: up, at: state.last });
+          return { added: r1.added, updated: r1.updated, pushed: r2.pushed, records: up, removed: r1.removed, dups: dups };
         });
       })
       .catch(function (e) {

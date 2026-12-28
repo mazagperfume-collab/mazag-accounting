@@ -1599,7 +1599,8 @@
       if (!window.Sync.enabled()) { toast('احفظ التوكن الأول', true); return; }
       $('#syncMsg').textContent = 'جاري المزامنة…';
       window.Sync.sync(db).then(function (r) {
-        $('#syncMsg').textContent = r.error ? 'خطأ: ' + r.error : 'تمت المزامنة ✓ (' + (r.added || 0) + ' جديد، ' + (r.updated || 0) + ' تحديث)';
+        $('#syncMsg').textContent = r.error ? 'خطأ: ' + r.error
+          : 'تمت المزامنة ✓ — نزل ' + (r.added || 0) + ' جديد و' + (r.updated || 0) + ' تحديث، وطلع ' + (r.records || 0) + ' سجل • آخر مزامنة ' + new Date().toLocaleString('ar-EG', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
         render();
       });
     };
@@ -2342,13 +2343,20 @@
     App.db = load();
     if (!App.period) App.period = { from: C.monthStart(today()), to: today() };
     window.addEventListener('hashchange', route);
-    var bs = $('#btnSync');
-    if (bs) bs.onclick = function () {
+    function runSync() {
       if (!window.Sync.enabled()) { go('#/settings'); toast('ظبط المزامنة من الإعدادات'); return; }
-      window.Sync.sync(App.db).then(function (r) { if (!r.error) render(); });
-    };
+      var el = $('#syncState'); if (el) el.textContent = 'بينزل…';
+      window.Sync.sync(App.db).then(function (r) {
+        if (!r.error) render();
+      });
+    }
+    var bs = $('#btnSync');
+    if (bs) bs.onclick = runSync;
+    var badge = $('#syncState');
+    if (badge) { badge.style.cursor = 'pointer'; badge.title = 'مزامنة الآن'; badge.onclick = runSync; }
     if (window.Sync) window.Sync.onState(function (st) { updateSyncBadge(); var m = $('#syncMsg'); if (m) m.textContent = st.msg; });
-    App.onSynced = function (total, dups) {
+    App.onSynced = function (total, dups, info) {
+      if (info) toast('نزل ' + info.down + ' • طلع ' + info.up + ' • ' + new Date(info.at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }));
       render();
       if (dups && dups.length) {
         alertPanel('المزامنة تمت بس فيه تكرار محتاج مراجعة',
