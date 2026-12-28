@@ -1101,6 +1101,8 @@
         if (dupP) { formErr(root, '«' + f.name + '» موجود بالفعل كـ' + (f.type === 'customer' ? 'عميل' : 'مورد') + ' — غيّر الاسم أو النوع.', 'الاسم مكرر'); return false; }
         var obj = p || { id: C.uid('pt'), updatedAt: 1 };
         obj.code = (f.code || '').trim().toUpperCase() || obj.code || C.nextPartyCode(db, f.type);
+        var dupPC = C.dupCode(db.parties, obj.code, p ? p.id : null);
+        if (dupPC) { formErr(root, 'الكود ' + obj.code + ' مستخدم بالفعل في «' + dupPC.name + '» — غيّر الكود.', 'كود مكرر'); return false; }
         obj.name = f.name; obj.type = f.type; obj.phone = f.phone; obj.address = f.address; obj.notes = f.notes;
         obj.updatedAt = Date.now();
         if (!p) {
@@ -2045,7 +2047,7 @@
           var p = C.itemById(db, r.productId) || {};
           var wip = pr.status === 'wip';
           return '<tr data-prod="' + pr.id + '"><td>' + esc(pr.no) + '</td><td>' + C.fmtDate(pr.date) + '</td>' +
-            '<td class="wrap">' + esc(r.name || '—') + '</td><td class="num">' + C.qty(pr.qty) + ' ' + esc(C.unitLabel(p.unit)) + '</td>' +
+            '<td class="wrap">' + (r.code ? '<b style="font-size:11px;color:var(--muted)">' + esc(r.code) + '</b> ' : '') + esc(r.name || '—') + '</td><td class="num">' + C.qty(pr.qty) + ' ' + esc(C.unitLabel(p.unit)) + '</td>' +
             '<td><span class="pill ' + (wip ? 'red' : 'gray') + '">' + (wip ? 'تحت التشغيل' : 'تم') + '</span></td>' +
             '<td class="num hide-sm">' + money(pr.unitCost) + '</td><td class="num hide-sm">' + money(pr.totalCost) + '</td></tr>';
         }).join('') + '</tbody></table></div>' : '<div class="empty">مفيش أوامر تصنيع</div>') + '</div></div>';
@@ -2132,6 +2134,8 @@
         if (!items.length) { $('#rErr', root).textContent = 'ضيف مكون واحد على الأقل'; return false; }
         var obj = r || { id: C.uid('rec'), updatedAt: 1 };
         obj.code = (f.code || '').trim().toUpperCase() || obj.code || C.nextRecipeCode(db);
+        var dupRC = C.dupCode(db.recipes, obj.code, r ? r.id : null);
+        if (dupRC) { $('#rErr', root).textContent = 'كود التركيبة ' + obj.code + ' مستخدم بالفعل في «' + (dupRC.name || '') + '» — غيّر الكود'; return false; }
         obj.productId = f.productId;
         obj.name = f.name || (C.itemById(db, f.productId) || {}).name || 'تركيبة';
         obj.sizeMl = C.num(f.sizeMl);
@@ -2296,7 +2300,7 @@
     var recs = db.recipes || [];
     if (!recs.length) { toast('اعمل تركيبة الأول', true); return; }
     var recOpts = recs.map(function (r) {
-      return [r.id, r.name + ' — ' + money(C.recipeCost(db, r).unitCost) + ' للوحدة'];
+      return [r.id, (r.code ? r.code + ' — ' : '') + r.name + ' — ' + money(C.recipeCost(db, r).unitCost) + ' للوحدة'];
     });
     var body = fld('رقم أمر التصنيع', autoInput('no', pr ? pr.no : C.peekNo(db, 'production', 'PRD')), 'بيتولّد تلقائي') +
       fld('التركيبة', select('recipeId', recOpts, pr ? pr.recipeId : '')) +
