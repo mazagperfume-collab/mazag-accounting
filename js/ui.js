@@ -219,6 +219,27 @@
     });
     return html || '<div class="combo-empty">مفيش نتائج — كمّل الكتابة عشان تضيف جديد</div>';
   }
+  // القايمة جوه كارت/بوكس بـ overflow:hidden بتتقص، فبنفك القص لحد ما تتقفل
+  function comboHosts(wrap, on) {
+    var hosts = wrap.__hosts || [];
+    if (!on) {
+      hosts.forEach(function (el) { el.classList.remove('combo-host'); });
+      wrap.__hosts = null;
+      return;
+    }
+    var p = wrap.parentElement, found = [], scrollBox = null;
+    while (p && p !== document.body) {
+      var s = getComputedStyle(p);
+      if (s.overflow === 'hidden' || s.overflowX === 'hidden' || s.overflowY === 'hidden') {
+        p.classList.add('combo-host');
+        found.push(p);
+      }
+      if ((s.overflowY === 'auto' || s.overflowY === 'scroll') && !scrollBox) scrollBox = p;
+      p = p.parentElement;
+    }
+    wrap.__hosts = found;
+    if (scrollBox) { try { wrap.scrollIntoView({ block: 'center' }); } catch (e) {} }
+  }
   function openCombo(inp) {
     var wrap = inp.closest('.combo');
     if (!wrap) return;
@@ -227,12 +248,14 @@
     list.innerHTML = comboListHTML(sel, '');
     list.removeAttribute('hidden');
     wrap.classList.add('combo-open');
+    comboHosts(wrap, true);
   }
   function closeCombo(wrap) {
     if (!wrap) return;
     var list = wrap.querySelector('.combo-list');
     if (list) list.setAttribute('hidden', '');
     wrap.classList.remove('combo-open');
+    comboHosts(wrap, false);
   }
   document.addEventListener('focusin', function (e) {
     var t = e.target;

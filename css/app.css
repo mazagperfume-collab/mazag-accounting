@@ -135,6 +135,7 @@ table.tbl td.wrap { white-space: normal; }
 .combo-opt:hover, .combo-opt.on { background: #faf5e6; font-weight: 700; }
 .combo-empty { padding: 10px 12px; font-size: 12.5px; color: var(--muted); }
 .combo-open { z-index: 65; }
+.combo-host { overflow: visible !important; position: relative; z-index: 70; }
 .line-row .combo { width: 100%; }
 .line-row .combo-in { padding: 7px 6px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
