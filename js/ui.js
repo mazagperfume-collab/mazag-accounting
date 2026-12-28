@@ -147,6 +147,12 @@
   function inP(d) { var p = period(); return C.inPeriod(d, p.from, p.to); }
   function itemName(id) { var it = C.itemById(App.db, id); return it ? it.name : ''; }
   function partyName(id) { var p = App.db.parties.find(function (x) { return x.id === id; }); return p ? p.name : ''; }
+  /* خيارات القوايم: اسم بس من غير كود، والكود محفوظ للبحث (data-q) */
+  function nameOpts(list, placeholder, labelFn) {
+    return [['', placeholder]].concat((list || []).map(function (x) {
+      return [x.id, labelFn ? labelFn(x) : x.name, x.code || ''];
+    }));
+  }
   function partyList(type) { return App.db.parties.filter(function (p) { return p.type === type; }).sort(function (a, b) { return a.name.localeCompare(b.name, 'ar'); }); }
   function download(name, text, mime) {
     var blob = new Blob([text], { type: mime || 'text/plain;charset=utf-8' });
@@ -246,7 +252,7 @@
   // قايمة اختيار أو كتابة: input ظاهر + قايمة منسدلة بتفتح باللمس + select مخفي شايل القيمة
   function select(name, options, value) {
     var opts = options.map(function (o) {
-      return { v: Array.isArray(o) ? o[0] : o, l: Array.isArray(o) ? o[1] : o };
+      return { v: Array.isArray(o) ? o[0] : o, l: Array.isArray(o) ? o[1] : o, q: Array.isArray(o) && o[2] ? String(o[2]) : '' };
     });
     var cur = opts.filter(function (o) { return String(o.v) === String(value); })[0];
     return '<span class="combo">' +
@@ -254,7 +260,7 @@
       '<button type="button" class="combo-arrow" tabindex="-1" aria-label="القايمة">&#9662;</button>' +
       '<div class="combo-list" hidden></div>' +
       '<select name="' + name + '" class="' + name + ' combo-sel">' + opts.map(function (o) {
-        return '<option value="' + esc(o.v) + '"' + (String(o.v) === String(value) ? ' selected' : '') + '>' + esc(o.l) + '</option>';
+        return '<option value="' + esc(o.v) + '"' + (o.q ? ' data-q="' + esc(o.q) + '"' : '') + (String(o.v) === String(value) ? ' selected' : '') + '>' + esc(o.l) + '</option>';
       }).join('') + '</select>' +
       '<span class="combo-new" hidden>جديد</span>' +
       '</span>';
@@ -284,7 +290,8 @@
     var hits = [];
     Array.prototype.forEach.call(sel.options, function (o, idx) {
       var label = o.textContent.trim();
-      if (!comboHit(label, q)) return;
+      var alt = (o.getAttribute && o.getAttribute('data-q')) || '';
+      if (!comboHit(label, q) && !(alt && comboHit(alt, q))) return;
       hits.push({ o: o, label: label, idx: idx, score: q ? comboScore(label, q) : 0 });
     });
     if (q) hits.sort(function (a, b) { return a.score - b.score || a.idx - b.idx; });
@@ -700,15 +707,20 @@
     var items = db.items.slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'ar'); });
     var vatDefault = C.num(db.settings.vatRate);
 
-    var partyOpts = [['', '— اختر —']].concat(parties.map(function (p) { return [p.id, (p.code ? p.code + ' — ' : '') + p.name]; }));
-    var itemOpts = [['', '— اختر الصنف —']].concat(items.map(function (i) { return [i.id, (i.code ? i.code + ' — ' : '') + i.name]; }));
+    var partyOpts = nameOpts(parties, '— اختر —');
+    // أصناف المخزن المختار بس (مخزن الزيوت = زيوت، وهكذا)
+    function itemOptsFor(whId) {
+      var w = whId ? C.whById(db, whId) : null;
+      var list = items.filter(function (i) { return !w || C.whAllowsItem(db, w.id, i); });
+      return nameOpts(list, '— اختر الصنف —');
+    }
 
     var body = '<div class="grid2">' +
       fld('نوع الفاتورة', select('type', Object.keys(C.INV_TYPES).map(function (k) { return [k, C.INV_TYPES[k].label]; }), t)) +
       fld('التاريخ', dateInput('date', inv ? inv.date : today())) +
       '</div>' +
       fld('رقم الفاتورة', autoInput('no', inv ? inv.no : C.peekNo(db, t, invPrefix(t)), 'بيتولّد تلقائي — تقدر تغيّره'), 'الترقيم بالتسلسل، وتقدر تعدّله لو الرقم اتكرر بعد المزامنة') +
-      fld('المخزن', select('wh', C.warehouses(db).map(function (w) { return [w.id, (w.code ? w.code + ' • ' : '') + w.name]; }), inv ? (inv.wh || C.defaultWhId(db)) : C.defaultWhId(db))) +
+      fld('المخزن', select('wh', nameOpts(C.warehouses(db), '— اختر المخزن —'), inv ? (inv.wh || C.defaultWhId(db)) : C.defaultWhId(db))) +
       fld(isSale ? 'العميل' : 'المورد',
         '<div style="display:flex;gap:6px"><div style="flex:1">' + select('partyId', partyOpts, inv ? inv.partyId : '') + '</div>' +
         '<button class="btn sm" data-addparty="1">+ جديد</button></div>') +
@@ -726,6 +738,20 @@
     var m = openModal(inv ? 'تعديل ' + C.INV_TYPES[t].label + ' ' + inv.no : 'فاتورة جديدة', body, {
       okText: 'حفظ',
       after: function (root) {
+        function refreshItemLists() {
+          var opts = itemOptsFor($('[name=wh]', root).value);
+          $$('.liItem', root).forEach(function (sel) {
+            var cur = sel.value;
+            sel.innerHTML = opts.map(function (o) {
+              return '<option value="' + esc(o[0]) + '"' + (o[2] ? ' data-q="' + esc(o[2]) + '"' : '') + '>' + esc(o[1]) + '</option>';
+            }).join('');
+            sel.value = cur;
+            var inp = comboInputFor(sel), op = sel.options[sel.selectedIndex];
+            if (inp && op) inp.value = op.textContent;
+          });
+        }
+        var whEl = $('[name=wh]', root);
+        if (whEl) whEl.addEventListener('change', refreshItemLists);
         var tSel = $('select.type', root), noInp = $('[name=no]', root);
         if (tSel && noInp && !inv) tSel.addEventListener('change', function () {
           if (noInp.getAttribute('data-auto')) noInp.value = C.peekNo(db, tSel.value, invPrefix(tSel.value));
@@ -739,7 +765,7 @@
           var row = document.createElement('div');
           row.className = 'line-row inv';
           var it0 = line ? C.itemById(db, line.itemId) : null;
-          row.innerHTML = select('liItem', itemOpts, line ? line.itemId : '') +
+          row.innerHTML = select('liItem', itemOptsFor($('[name=wh]', root).value), line ? line.itemId : '') +
             '<input class="liQty num-in" inputmode="decimal" value="' + (line ? C.qty(line.qty) : '1') + '">' +
             select('liUnit', unitOpts(it0), it0 ? C.unitCode(it0.unit) : 'pc') +
             '<input class="liPrice num-in" inputmode="decimal" value="' + (line ? money(line.price) : '0') + '">' +
@@ -797,7 +823,7 @@
             var sale2 = nt === 'sale' || nt === 'sale_return';
             var pt = partyList(sale2 ? 'customer' : 'supplier');
             var sel = $('[name=partyId]', root);
-            sel.innerHTML = [['', '— اختر —']].concat(pt.map(function (p) { return [p.id, (p.code ? p.code + ' — ' : '') + p.name]; })).map(function (o) {
+            sel.innerHTML = nameOpts(pt, '— اختر —').map(function (o) {
               return '<option value="' + esc(o[0]) + '">' + esc(o[1]) + '</option>';
             }).join('');
             isSale = sale2;
@@ -904,7 +930,7 @@
     var html = pageTitle('المخزون', sub, '<button class="btn gold" id="newItem">+ صنف</button>');
     html += Excel.bar('items');
     html += '<div class="card"><div class="card-b">' +
-      fld('المخزن', select('whFilter', [['', 'كل المخازن']].concat(C.warehouses(db).map(function (w) { return [w.id, (w.code ? w.code + ' • ' : '') + w.name]; })), App.whFilter || '')) +
+      fld('المخزن', select('whFilter', nameOpts(C.warehouses(db), 'كل المخازن'), App.whFilter || '')) +
       (whId && wh && wh.kind && wh.kind !== 'main' ? '<div class="hint">المخزن ده مخصص لـ«' + esc(C.WH_KINDS[wh.kind] || '') + '» — بيظهر فيه أصنافه كلها (بالرصيد أو من غيره)، وأصناف المخازن التانية ما بتظهرش هنا.</div>' : '') +
       (strays.length ? '<div class="hint">فيه ' + strays.length + ' صنف من نوع تاني ليه رصيد في المخزن ده — شوفه من «كل المخازن».</div>' : '') +
       '</div></div>';
@@ -944,7 +970,7 @@
       fld('سعر البيع', input('salePrice', it ? it.salePrice : 0, { num: true })) +
       '</div>' +
       '<div class="grid2">' +
-      fld('المخزن', select('wh', C.warehouses(db).map(function (w) { return [w.id, (w.code ? w.code + ' • ' : '') + w.name]; }), it ? (it.wh || C.defaultWhId(db)) : C.defaultWhId(db))) +
+      fld('المخزن', select('wh', nameOpts(C.warehouses(db), '— اختر المخزن —'), it ? (it.wh || C.defaultWhId(db)) : C.defaultWhId(db))) +
       fld('الحد الأدنى للمخزون', input('minQty', it ? it.minQty : 0, { num: true })) +
       fld('تكلفة الوحدة', input('cost', it ? it.cost : 0, { num: true }), 'بتتحسب تلقائي من الشراء والتصنيع — تقدر تعدلها') +
       '</div>' +
@@ -1003,7 +1029,7 @@
     var db = App.db;
     var curQ = C.stockOf(db, item.id);
     var title = kind === 'count' ? 'جرد صنف — ' + item.name : (kind === 'in' ? 'إضافة مخزون' : 'صرف مخزون');
-    var whOpts = C.warehouses(db).map(function (w) { return [w.id, (w.code ? w.code + ' • ' : '') + w.name]; });
+    var whOpts = nameOpts(C.warehouses(db), '— اختر المخزن —');
     var curWh = item.wh || C.defaultWhId(db);
     var body = fld('المخزن', select('wh', whOpts, curWh)) +
       (kind === 'count'
@@ -1262,9 +1288,9 @@
     var t = p ? p.type : (type || 'receipt');
     var cashOpts = db.cash.map(function (c) { return [c.account, c.name]; });
     var expOpts = db.accounts.filter(function (a) { return a.type === 'expense' && !db.accounts.some(function (x) { return x.parent === a.code; }); })
-      .map(function (a) { return [a.code, a.code + ' ' + a.name]; });
-    var custOpts = [['', '—']].concat(partyList('customer').map(function (x) { return [x.id, (x.code ? x.code + ' — ' : '') + x.name]; }));
-    var supOpts = [['', '—']].concat(partyList('supplier').map(function (x) { return [x.id, (x.code ? x.code + ' — ' : '') + x.name]; }));
+      .map(function (a) { return [a.code, a.name, a.code]; });
+    var custOpts = nameOpts(partyList('customer'), '—');
+    var supOpts = nameOpts(partyList('supplier'), '—');
 
     function fields(tt) {
       var head = fld('رقم الحركة', autoInput('no', p ? p.no : C.peekNo(db, 'pay', 'R')), 'بيتولّد تلقائي') +
@@ -1346,7 +1372,7 @@
     var db = App.db;
     var e = id ? db.entries.find(function (x) { return x.id === id; }) : null;
     var accOpts = C.accSort(db).filter(function (a) { return a.leaf !== false; })
-      .map(function (a) { return [a.code, a.code + ' — ' + a.name]; });
+      .map(function (a) { return [a.code, a.name, a.code]; });
     var body = '<div class="grid2">' + fld('التاريخ', dateInput('date', e ? e.date : today())) +
       fld('رقم القيد', autoInput('no', e ? e.no : C.peekNo(db, 'entry', 'J')), 'بيتولّد تلقائي بالتسلسل') + '</div>' +
       fld('البيان', input('desc', e ? e.desc : '')) +
@@ -1453,7 +1479,7 @@
   function openAccount(code) {
     var db = App.db, a = code ? C.acc(db, code) : null;
     var parentOpts = [['', '— بدون —']].concat(C.accSort(db).filter(function (x) { return !a || x.code !== a.code; })
-      .map(function (x) { return [x.code, x.code + ' — ' + x.name]; }));
+      .map(function (x) { return [x.code, x.name, x.code]; }));
     var body = '<div class="grid2">' + fld('الكود', autoInput('code', a ? a.code : C.nextAccountCode(db, null)), 'بيتولّد تلقائي') +
       fld('النوع', select('type', [['asset', 'أصول'], ['liability', 'التزامات'], ['equity', 'حقوق ملكية'], ['revenue', 'إيرادات'], ['expense', 'مصروفات']], a ? a.type : 'expense')) + '</div>' +
       fld('اسم الحساب', input('name', a ? a.name : '')) +
@@ -1550,7 +1576,7 @@
       $('#repFilters').innerHTML = fld('الحساب', select('repAcc', C.accSort(db).map(function (a) { return [a.code, a.code + ' — ' + a.name]; }), repAcc || C.ACC.CASH));
       $('[name=repAcc]').onchange = function () { repAcc = this.value; drawReport(); };
     } else if (reportType === 'stock') {
-      $('#repFilters').innerHTML = fld('المخزن', select('repWh', [['', 'كل المخازن']].concat(C.warehouses(db).map(function (w) { return [w.id, (w.code ? w.code + ' • ' : '') + w.name]; })), repWh));
+      $('#repFilters').innerHTML = fld('المخزن', select('repWh', nameOpts(C.warehouses(db), 'كل المخازن'), repWh));
       $('[name=repWh]').onchange = function () { repWh = this.value; drawReport(); };
     } else if (reportType === 'statement') {
       $('#repFilters').innerHTML = fld('الطرف', select('repParty', [['', '— اختر —']].concat(db.parties.map(function (p) { return [p.id, p.name + (p.type === 'customer' ? ' (عميل)' : ' (مورد)')]; })), repParty));
@@ -2064,19 +2090,26 @@
     $('#mfgNew').onclick = function () { mfgTab === 'recipes' ? openRecipe(null) : openProduction(null); };
   }
 
-  function productOptions() {
+  /* قوايم شاشة التركيبة: اسم الصنف بس (من غير كود)، والبحث بالكود شغال من ورا */
+  function recipeOpts(cats, placeholder) {
     var db = App.db;
-    var items = db.items.slice().sort(function (a, b) {
-      var fa = a.cat === 'finished' ? 0 : 1, fb = b.cat === 'finished' ? 0 : 1;
-      return fa - fb || a.name.localeCompare(b.name, 'ar');
-    });
-    return [['', '— اختر المنتج —']].concat(items.map(function (i) { return [i.id, (i.code ? i.code + ' — ' : '') + i.name]; }));
+    var items = db.items.filter(function (i) { return !cats || cats.indexOf(i.cat) >= 0; })
+      .slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'ar'); });
+    return [['', placeholder]].concat(items.map(function (i) { return [i.id, i.name, i.code || '']; }));
   }
-  function compOptions() {
-    var db = App.db;
-    var items = db.items.slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'ar'); });
-    return [['', '— مكوّن —']].concat(items.map(function (i) { return [i.id, (i.code ? i.code + ' — ' : '') + i.name]; }));
+  function productOptions() { return recipeOpts(['finished'], '— اختر المنتج —'); }
+  function oilOptions() { return recipeOpts(['oil'], '— اختر الزيت —'); }
+  function alcoholOptions() { return recipeOpts(['alcohol'], '— اختر الكحول —'); }
+  function bottleOptions() { return recipeOpts(['bottle'], '— اختر الزجاجة —'); }
+  /* حجم الزجاجة بالمل من اسم الزجاجة (مثال: «زجاجة 50 مل» → 50) */
+  function mlOfItem(it) {
+    if (!it) return 0;
+    var m = String(it.name || '').match(/([0-9]+(?:[.,][0-9]+)?)\s*(مل|ml)/i);
+    if (m) return C.num(String(m[1]).replace(',', '.'));
+    if (C.num(it.sizeMl)) return C.num(it.sizeMl);
+    return 0;
   }
+  function compOptions() { return recipeOpts(null, '— مكوّن —'); }
 
   function openRecipe(id) {
     var db = App.db;
@@ -2087,12 +2120,13 @@
       '</div>' +
       fld('اسم التركيبة', input('name', r ? r.name : '', { ph: 'مثال: عود رويال 50 مل' })) +
       '<div class="grid2">' +
-      fld('حجم الزجاجة (مل)', input('sizeMl', r && r.sizeMl ? r.sizeMl : '', { num: true }), 'مثال: 50') +
+      fld('حجم الزجاجة', select('bottleItemId', bottleOptions(), r && r.bottleItemId ? r.bottleItemId : ''), 'اختار الزجاجة — الحجم بياخده منها لوحده') +
       fld('نسبة التركيز %', input('concPct', r && r.concPct ? r.concPct : '', { num: true }), '30 أو 28 أو أي نسبة') +
       '</div>' +
+      '<input type="hidden" name="sizeMl" value="' + esc(r && r.sizeMl ? r.sizeMl : '') + '">' +
       '<div class="grid2">' +
-      fld('الزيت', select('oilItemId', compOptions(), r ? r.oilItemId : '')) +
-      fld('الكحول', select('alcoholItemId', compOptions(), r ? r.alcoholItemId : '')) +
+      fld('الزيت', select('oilItemId', oilOptions(), r ? r.oilItemId : '')) +
+      fld('الكحول', select('alcoholItemId', alcoholOptions(), r ? r.alcoholItemId : '')) +
       '</div>' +
       '<div id="mixBox"></div>' +
       '<div class="grid2">' +
@@ -2139,6 +2173,7 @@
         obj.productId = f.productId;
         obj.name = f.name || (C.itemById(db, f.productId) || {}).name || 'تركيبة';
         obj.sizeMl = C.num(f.sizeMl);
+        obj.bottleItemId = f.bottleItemId || null;
         obj.concPct = C.num(f.concPct);
         obj.oilItemId = f.oilItemId || null;
         obj.alcoholItemId = f.alcoholItemId || null;
@@ -2268,7 +2303,13 @@
         }
         if (prodEl) prodEl.addEventListener('change', function () { autoName(false); });
         if (!r && nameEl && !nameEl.value.trim()) autoName(true);
-        ['sizeMl', 'concPct', 'oilItemId', 'alcoholItemId'].forEach(function (n) {
+        var bottleEl = $('[name=bottleItemId]', root);
+        if (bottleEl) bottleEl.addEventListener('change', function () {
+          var ml = mlOfItem(C.itemById(db, bottleEl.value));
+          if (ml) $('[name=sizeMl]', root).value = ml;
+          applyMix();
+        });
+        ['concPct', 'oilItemId', 'alcoholItemId'].forEach(function (n) {
           var el = $('[name=' + n + ']', root);
           if (!el) return;
           el.addEventListener('change', function () { applyMix(); });
@@ -2300,7 +2341,7 @@
     var recs = db.recipes || [];
     if (!recs.length) { toast('اعمل تركيبة الأول', true); return; }
     var recOpts = recs.map(function (r) {
-      return [r.id, (r.code ? r.code + ' — ' : '') + r.name + ' — ' + money(C.recipeCost(db, r).unitCost) + ' للوحدة'];
+      return [r.id, r.name + ' — ' + money(C.recipeCost(db, r).unitCost) + ' للوحدة', r.code || ''];
     });
     var body = fld('رقم أمر التصنيع', autoInput('no', pr ? pr.no : C.peekNo(db, 'production', 'PRD')), 'بيتولّد تلقائي') +
       fld('التركيبة', select('recipeId', recOpts, pr ? pr.recipeId : '')) +
@@ -2310,8 +2351,8 @@
       '</div>' +
       fld('الهالك % (اختياري)', input('wastePct', pr ? pr.wastePct : '', { num: true }), 'لو سايبه فاضي بياخد نسبة التركيبة') +
       '<div class="grid2">' +
-      fld('إنتاج في مخزن', select('wh', C.warehouses(db).map(function (w) { return [w.id, (w.code ? w.code + ' • ' : '') + w.name]; }), pr ? (pr.wh || C.whOfKind(db, 'finished')) : C.whOfKind(db, 'finished')), 'المنتجات التامة أو تحت التشغيل') +
-      fld('سحب الخامات من', select('sourceWh', C.warehouses(db).map(function (w) { return [w.id, (w.code ? w.code + ' • ' : '') + w.name]; }), pr ? (pr.sourceWh || C.defaultWhId(db)) : C.defaultWhId(db)), 'لو الصنف ليه مخزن محدد بياخده منه') +
+      fld('إنتاج في مخزن', select('wh', nameOpts(C.warehouses(db), '— اختر المخزن —'), pr ? (pr.wh || C.whOfKind(db, 'finished')) : C.whOfKind(db, 'finished')), 'المنتجات التامة أو تحت التشغيل') +
+      fld('سحب الخامات من', select('sourceWh', nameOpts(C.warehouses(db), '— اختر المخزن —'), pr ? (pr.sourceWh || C.defaultWhId(db)) : C.defaultWhId(db)), 'لو الصنف ليه مخزن محدد بياخده منه') +
       '</div>' +
       '<div id="prodPreview"></div>' +
       fld('ملاحظات', input('note', pr ? pr.note : '')) +
@@ -2526,9 +2567,13 @@
     var db = App.db;
     var tr = id ? (db.transfers || []).find(function (x) { return x.id === id; }) : null;
     var whs = C.warehouses(db);
-    var whOpts = whs.map(function (w) { return [w.id, (w.code ? w.code + ' • ' : '') + w.name]; });
-    var itemOpts = [['', '— صنف —']].concat(db.items.slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'ar'); })
-      .map(function (i) { return [i.id, (i.code ? i.code + ' — ' : '') + i.name]; }));
+    var whOpts = nameOpts(whs, '— اختر المخزن —');
+    function itemOptsFor(whId) {
+      var w = whId ? C.whById(db, whId) : null;
+      var list = db.items.slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'ar'); })
+        .filter(function (i) { return !w || C.whAllowsItem(db, w.id, i); });
+      return nameOpts(list, '— صنف —');
+    }
     var body = fld('رقم التحويل', autoInput('no', tr ? tr.no : C.peekNo(db, 'transfer', 'TR')), 'بيتولّد تلقائي') +
       '<div class="grid2">' +
       fld('من مخزن', select('fromWh', whOpts, tr ? tr.fromWh : C.defaultWhId(db))) +
@@ -2559,13 +2604,26 @@
           var row = document.createElement('div');
           row.className = 'line-row trow';
           row.style.gridTemplateColumns = '1fr 90px 26px';
-          row.innerHTML = select('tItem', itemOpts, line ? line.itemId : '') +
+          row.innerHTML = select('tItem', itemOptsFor($('[name=fromWh]', root).value), line ? line.itemId : '') +
             '<input class="tQty num-in" inputmode="decimal" value="' + (line ? C.qty(line.qty) : '1') + '">' +
             '<button class="del" type="button">×</button>';
           box.appendChild(row);
           $('.del', row).onclick = function () { row.remove(); };
         }
         $('#addTLine', root).onclick = function () { add(null); };
+        var fromEl = $('[name=fromWh]', root);
+        if (fromEl) fromEl.addEventListener('change', function () {
+          var opts = itemOptsFor(fromEl.value);
+          $$('.tItem', root).forEach(function (sel) {
+            var cur = sel.value;
+            sel.innerHTML = opts.map(function (o) {
+              return '<option value="' + esc(o[0]) + '"' + (o[2] ? ' data-q="' + esc(o[2]) + '"' : '') + '>' + esc(o[1]) + '</option>';
+            }).join('');
+            sel.value = cur;
+            var inp = comboInputFor(sel), op = sel.options[sel.selectedIndex];
+            if (inp && op) inp.value = op.textContent;
+          });
+        });
         if (tr && tr.items) tr.items.forEach(add); else add(null);
       }
     });
