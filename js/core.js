@@ -6,7 +6,7 @@
   'use strict';
 
   /* رقم إصدار التطبيق — بيتحدث مع كل نشر (نفس رقم الكاش في sw.js و?v= في index.html) */
-  var APP_VERSION = '1.9.3';
+  var APP_VERSION = '1.9.5';
 
   /* ---------- أدوات عامة ---------- */
   function uid(p) {
@@ -497,6 +497,16 @@
     ];
   }
   var WH_KINDS = { main: 'رئيسي', oil: 'زيوت', alcohol: 'كحول', bottles: 'زجاجات', finished: 'منتجات تامة', wip: 'تحت التشغيل' };
+  /* كل نوع مخزن بيستقبل أنهي أنواع أصناف — الرئيسي بياخد الكل */
+  var WH_CATS = { oil: ['oil'], alcohol: ['alcohol'], bottles: ['bottle'], finished: ['finished'], wip: ['finished', 'other'] };
+  function whCats(kind) { return WH_CATS[kind] === undefined ? null : WH_CATS[kind]; }
+  function whAllowsItem(db, whId, item) {
+    var w = whById(db, whId);
+    if (!w || !item) return true;
+    var cats = whCats(w.kind);
+    if (!cats) return true;
+    return cats.indexOf(item.cat) >= 0;
+  }
   function whCode(db, id) { var w = whById(db, id); return w ? (w.code || '') : ''; }
   // المخازن مرتبة بالكود، وأي مخزن قديم من غير كود بياخد كود تلقائي
   function warehouses(db) {
@@ -1086,7 +1096,7 @@
     VERSION: APP_VERSION, toCSV: toCSV, parseCSV: parseCSV, dashboard: dashboard, inPeriod: inPeriod, byDateThenNo: byDateThenNo,
     defaultWarehouses: defaultWarehouses, warehouses: warehouses, whById: whById, defaultWhId: defaultWhId,
     whName: whName, whCode: whCode, whOfKind: whOfKind, stockByWh: stockByWh, whValue: whValue, WH_KINDS: WH_KINDS,
-    tomb: tomb, whSetQty: whSetQty,
+    tomb: tomb, whSetQty: whSetQty, whCats: whCats, whAllowsItem: whAllowsItem, WH_CATS: WH_CATS,
     normCode: normCode, dupCode: dupCode, normName: normName, findItemsByName: findItemsByName,
     saveTransfer: saveTransfer, deleteTransfer: deleteTransfer, finishProduction: finishProduction,
     UNITS: UNITS, unitCode: unitCode, unitLabel: unitLabel, unitFamily: unitFamily, unitFactor: unitFactor,

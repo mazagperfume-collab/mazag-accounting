@@ -154,7 +154,7 @@
       var aoa = [['الكود', 'الاسم', 'النوع', 'الوحدة', 'التكلفة', 'سعر البيع', 'الحد الأدنى', 'المخزن', wf ? 'رصيد المخزن' : 'المخزون', 'القيمة']];
       db().items.forEach(function (i) {
         var q = C.stockOf(db(), i.id, wf || null);
-        if (wf && Math.abs(q) < 0.0001) return;
+        if (wf && !C.whAllowsItem(db(), wf, i)) return; // المخزن بيصدّر أصنافه هو بس (بالرصيد أو من غيره)
         aoa.push([i.code || '', i.name, CAT_AR[i.cat] || 'أخرى', C.unitLabel(i.unit), C.num(i.cost), C.num(i.salePrice), C.num(i.minQty), wf ? ((w && w.code ? w.code + ' • ' : '') + (w ? w.name : '')) : C.whName(db(), i.wh), q, C.r2(q * C.num(i.cost))]);
       });
       var nm = wf ? ('أصناف ' + ((w && w.code ? w.code + ' ' : '') + (w ? w.name : ''))).slice(0, 31) : 'الأصناف';
@@ -724,7 +724,7 @@
       var aoa = [['الكود', 'الصنف', 'الوحدة', 'الكمية', 'التكلفة', 'القيمة']];
       db().items.forEach(function (i) {
         var q = C.stockOf(db(), i.id, whTarget);
-        if (!q) return;
+        if (!C.whAllowsItem(db(), whTarget, i)) return; // أصناف المخزن من نوعه بس (وإن كان رصيدها صفر)
         aoa.push([i.code || '', i.name, C.unitLabel(i.unit), C.num(q), C.num(i.cost), C.r2(q * C.num(i.cost))]);
       });
       return [{ name: ('أرصدة ' + whLabel()).slice(0, 31), aoa: aoa, widths: [12, 32, 10, 12, 12, 14] }];

@@ -843,12 +843,12 @@
     var db = App.db;
     var whId = App.whFilter || null;
     var wh = whId ? C.whById(db, whId) : null;
-    var showZero = !!App.whShowZero;
     var all = db.items.slice().sort(function (a, b) { return (a.code || '').localeCompare(b.code || '') || a.name.localeCompare(b.name, 'ar'); });
-    // المخزن المختار بيعرض رصيده هو بس، والأصناف اللي ملهاش رصيد فيه بتتخفي إلا لو طلب إظهارها
-    var list = whId ? all.filter(function (i) {
-      return showZero || Math.abs(C.stockOf(db, i.id, whId)) > 0.0001;
-    }) : all;
+    // المخزن المختار بيعرض أصنافه هو كلها — اللي ليها رصيد واللي ملهاش — ومايعرضش أصناف مخازن تانية
+    var list = whId ? all.filter(function (i) { return C.whAllowsItem(db, whId, i); }) : all;
+    var strays = whId ? all.filter(function (i) {
+      return !C.whAllowsItem(db, whId, i) && Math.abs(C.stockOf(db, i.id, whId)) > 0.0001;
+    }) : [];
     var total = whId ? C.stockValue(db, whId) : C.stockValue(db);
     var sub = (whId ? list.length + ' صنف في ' + (wh ? (wh.code ? wh.code + ' • ' : '') + wh.name : 'المخزن') : list.length + ' صنف') +
       ' • قيمة المخزون ' + money(total) + ' ' + cur();
@@ -856,10 +856,11 @@
     html += Excel.bar('items');
     html += '<div class="card"><div class="card-b">' +
       fld('المخزن', select('whFilter', [['', 'كل المخازن']].concat(C.warehouses(db).map(function (w) { return [w.id, (w.code ? w.code + ' • ' : '') + w.name]; })), App.whFilter || '')) +
-      (whId ? '<label class="toggle"><input type="checkbox" name="whShowZero"' + (showZero ? ' checked' : '') + '> إظهار الأصناف اللي ملهاش رصيد في المخزن ده</label>' : '') +
+      (whId && wh && wh.kind && wh.kind !== 'main' ? '<div class="hint">المخزن ده مخصص لـ«' + esc(C.WH_KINDS[wh.kind] || '') + '» — بيظهر فيه أصنافه كلها (بالرصيد أو من غيره)، وأصناف المخازن التانية ما بتظهرش هنا.</div>' : '') +
+      (strays.length ? '<div class="hint">فيه ' + strays.length + ' صنف من نوع تاني ليه رصيد في المخزن ده — شوفه من «كل المخازن».</div>' : '') +
       '</div></div>';
     var emptyMsg = whId
-      ? 'مفيش أصناف ليها رصيد في ' + esc(wh ? wh.name : 'المخزن ده') + (showZero ? '' : ' — فعّل «إظهار الأصناف اللي ملهاش رصيد» لو عايز تشوفهم')
+      ? 'مفيش أصناف من نوع «' + esc(wh && wh.kind ? (C.WH_KINDS[wh.kind] || '') : '') + '» — ضيف صنف واختار نوعه صح عشان يظهر في المخزن ده'
       : 'مفيش أصناف — ضيف الزيوت والزجاجات والكحول والمنتج النهائي';
     html += '<div class="card"><div class="card-b tight">' + (list.length ?
       '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الكود</th><th>الصنف</th><th class="hide-sm">النوع</th><th class="num">' + (whId ? 'رصيد المخزن' : 'المخزون') + '</th><th class="num">التكلفة</th><th class="num hide-sm">القيمة</th></tr></thead><tbody>' +
@@ -880,8 +881,6 @@
     $('#newItem').onclick = function () { openItem(null); };
     var wf = $('[name=whFilter]', main);
     if (wf) wf.onchange = function () { App.whFilter = this.value || null; try { localStorage.setItem('mazag_wh_filter', App.whFilter || ''); } catch (e) {} render(); };
-    var sz = $('[name=whShowZero]', main);
-    if (sz) sz.onchange = function () { App.whShowZero = this.checked; try { localStorage.setItem('mazag_wh_zero', this.checked ? '1' : ''); } catch (e) {} render(); };
   }
 
   function openItem(id) {
@@ -2346,7 +2345,7 @@
       '<button class="btn gold" id="newWh">+ مخزن</button>');
     html += '<div class="kpis">' + whs.map(function (w) {
       var v = C.whValue(db, w.id);
-      var items = db.items.filter(function (i) { return Math.abs(C.stockOf(db, i.id, w.id)) > 0.0001; }).length;
+      var items = db.items.filter(function (i) { return Math.abs(C.stockOf(db, i.id, w.id)) > 0.0001 && C.whAllowsItem(db, w.id, i); }).length;
       return '<div class="kpi" data-wh="' + w.id + '" style="cursor:pointer"><div class="k">' + esc(w.code || '') + ' • ' + esc(w.name) + (w.isDefault ? ' ★' : '') + '</div>' +
         '<div class="v">' + money(v) + ' ' + cur() + '</div><small>' + items + ' صنف</small></div>';
     }).join('') + '</div>';
@@ -2523,7 +2522,6 @@
     App.db = load();
     try {
       App.whFilter = localStorage.getItem('mazag_wh_filter') || null;
-      App.whShowZero = !!localStorage.getItem('mazag_wh_zero');
     } catch (e) {}
     if (window.caches && caches.keys) {
       caches.keys().then(function (ks) {
