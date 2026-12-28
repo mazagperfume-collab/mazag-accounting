@@ -316,6 +316,28 @@
     return { production: pr };
   }
 
+  /* ---------- تسوية رصيد صنف في مخزن معيّن (جرد) ---------- */
+  function whSetQty(db, itemId, whId, targetQty, cost) {
+    var it = itemById(db, itemId);
+    if (!it) return { error: 'الصنف مش موجود' };
+    if (!whId) return { error: 'المخزن مطلوب' };
+    var cur = stockOf(db, itemId, whId);
+    var diff = r2(num(targetQty) - cur);
+    if (!diff) return { changed: false, qty: cur };
+    var c = num(cost) || num(it.cost);
+    addMove(db, { date: todayISO(), itemId: itemId, qty: diff, cost: c, wh: whId, type: 'count', ref: 'جرد', note: 'تسوية رصيد من الإكسل' });
+    if (diff > 0) it.cost = weightedCostRaw(cur > 0 ? cur : 0, it.cost, diff, c);
+    var val = Math.abs(diff) * (c || num(it.cost));
+    var stockAcc = STOCK_ACC[it.cat || 'other'] || STOCK_ACC.other;
+    var lines = diff > 0
+      ? [{ account: stockAcc, debit: val, credit: 0 }, { account: ACC.STOCK_DIFF, debit: 0, credit: val }]
+      : [{ account: ACC.STOCK_DIFF, debit: val, credit: 0 }, { account: stockAcc, debit: 0, credit: val }];
+    addEntry(db, {
+      date: todayISO(), desc: 'تسوية رصيد — ' + it.name + ' (' + whName(db, whId) + ')',
+      ref: 'جرد', lines: lines, auto: true
+    });
+    return { changed: true, from: cur, to: r2(num(targetQty)), diff: diff };
+  }
   /* ---------- الأرصدة ---------- */
   function inPeriod(date, from, to) {
     if (from && date < from) return false;
@@ -463,16 +485,31 @@
   /* ---------- المخزون ---------- */
   function defaultWarehouses() {
     return [
-      { id: 'wh_main', name: 'المخزن الرئيسي', kind: 'main', isDefault: true, updatedAt: 1 },
-      { id: 'wh_oil', name: 'مخزن الزيوت', kind: 'oil', updatedAt: 1 },
-      { id: 'wh_alcohol', name: 'مخزن الكحول', kind: 'alcohol', updatedAt: 1 },
-      { id: 'wh_bottles', name: 'مخزن الزجاجات', kind: 'bottles', updatedAt: 1 },
-      { id: 'wh_finished', name: 'مخزن المنتجات التامة', kind: 'finished', updatedAt: 1 },
-      { id: 'wh_wip', name: 'مخزن تحت التشغيل', kind: 'wip', updatedAt: 1 }
+      { id: 'wh_main', code: 'WH-01', name: 'المخزن الرئيسي', kind: 'main', isDefault: true, updatedAt: 1 },
+      { id: 'wh_oil', code: 'WH-02', name: 'مخزن الزيوت', kind: 'oil', updatedAt: 1 },
+      { id: 'wh_alcohol', code: 'WH-03', name: 'مخزن الكحول', kind: 'alcohol', updatedAt: 1 },
+      { id: 'wh_bottles', code: 'WH-04', name: 'مخزن الزجاجات', kind: 'bottles', updatedAt: 1 },
+      { id: 'wh_finished', code: 'WH-05', name: 'مخزن المنتجات التامة', kind: 'finished', updatedAt: 1 },
+      { id: 'wh_wip', code: 'WH-06', name: 'مخزن تحت التشغيل', kind: 'wip', updatedAt: 1 }
     ];
   }
   var WH_KINDS = { main: 'رئيسي', oil: 'زيوت', alcohol: 'كحول', bottles: 'زجاجات', finished: 'منتجات تامة', wip: 'تحت التشغيل' };
-  function warehouses(db) { return (db.warehouses && db.warehouses.length) ? db.warehouses : defaultWarehouses(); }
+  function whCode(db, id) { var w = whById(db, id); return w ? (w.code || '') : ''; }
+  // المخازن مرتبة بالكود، وأي مخزن قديم من غير كود بياخد كود تلقائي
+  function warehouses(db) {
+    var list = (db.warehouses && db.warehouses.length) ? db.warehouses : defaultWarehouses();
+    list.forEach(function (w) {
+      if (!w.code) {
+        var n = 1, code;
+        do { code = 'WH-' + String(n).padStart(2, '0'); n++; }
+        while (list.some(function (x) { return x !== w && x.code === code; }));
+        w.code = code;
+      }
+    });
+    return list.slice().sort(function (a, b) {
+      return String(a.code).localeCompare(String(b.code), 'ar', { numeric: true });
+    });
+  }
   function whById(db, id) { return warehouses(db).filter(function (w) { return w.id === id; })[0] || null; }
   function defaultWhId(db) {
     var ws = warehouses(db);
@@ -1045,8 +1082,8 @@
     savePayment: savePayment, deletePayment: deletePayment, vatReport: vatReport,
     toCSV: toCSV, parseCSV: parseCSV, dashboard: dashboard, inPeriod: inPeriod, byDateThenNo: byDateThenNo,
     defaultWarehouses: defaultWarehouses, warehouses: warehouses, whById: whById, defaultWhId: defaultWhId,
-    whName: whName, whOfKind: whOfKind, stockByWh: stockByWh, whValue: whValue, WH_KINDS: WH_KINDS,
-    tomb: tomb,
+    whName: whName, whCode: whCode, whOfKind: whOfKind, stockByWh: stockByWh, whValue: whValue, WH_KINDS: WH_KINDS,
+    tomb: tomb, whSetQty: whSetQty,
     normCode: normCode, dupCode: dupCode, normName: normName, findItemsByName: findItemsByName,
     saveTransfer: saveTransfer, deleteTransfer: deleteTransfer, finishProduction: finishProduction,
     UNITS: UNITS, unitCode: unitCode, unitLabel: unitLabel, unitFamily: unitFamily, unitFactor: unitFactor,

@@ -192,22 +192,84 @@
       (opts.readonly ? ' readonly' : '') + '>';
   }
   var comboSeq = 0;
-  // قايمة اختيار أو كتابة: input ظاهر + datalist + select مخفي شايل القيمة (الكود/الـ id)
+  // قايمة اختيار أو كتابة: input ظاهر + قايمة منسدلة بتفتح باللمس + select مخفي شايل القيمة
   function select(name, options, value) {
     var opts = options.map(function (o) {
       return { v: Array.isArray(o) ? o[0] : o, l: Array.isArray(o) ? o[1] : o };
     });
     var cur = opts.filter(function (o) { return String(o.v) === String(value); })[0];
-    var id = 'dl' + (++comboSeq);
     return '<span class="combo">' +
-      '<input class="combo-in" list="' + id + '" autocomplete="off" placeholder="اكتب أو اختار" value="' + esc(cur ? cur.l : '') + '">' +
-      '<datalist id="' + id + '">' + opts.map(function (o) { return '<option value="' + esc(o.l) + '"></option>'; }).join('') + '</datalist>' +
+      '<input class="combo-in" autocomplete="off" placeholder="اكتب أو اختار" value="' + esc(cur ? cur.l : '') + '">' +
+      '<button type="button" class="combo-arrow" tabindex="-1" aria-label="القايمة">&#9662;</button>' +
+      '<div class="combo-list" hidden></div>' +
       '<select name="' + name + '" class="' + name + ' combo-sel">' + opts.map(function (o) {
         return '<option value="' + esc(o.v) + '"' + (String(o.v) === String(value) ? ' selected' : '') + '>' + esc(o.l) + '</option>';
       }).join('') + '</select>' +
       '<span class="combo-new" hidden>جديد</span>' +
       '</span>';
   }
+  // فتح/غلق القايمة المنسدلة
+  function comboListHTML(sel, filter) {
+    var f = C.normName(filter || '');
+    var html = '';
+    Array.prototype.forEach.call(sel.options, function (o) {
+      var label = o.textContent.trim();
+      if (f && C.normName(label).indexOf(f) < 0) return;
+      html += '<div class="combo-opt' + (o.value === sel.value ? ' on' : '') + '" data-v="' + esc(o.value) + '">' + esc(label) + '</div>';
+    });
+    return html || '<div class="combo-empty">مفيش نتائج — كمّل الكتابة عشان تضيف جديد</div>';
+  }
+  function openCombo(inp) {
+    var wrap = inp.closest('.combo');
+    if (!wrap) return;
+    var sel = wrap.querySelector('.combo-sel'), list = wrap.querySelector('.combo-list');
+    if (!sel || !list) return;
+    list.innerHTML = comboListHTML(sel, '');
+    list.removeAttribute('hidden');
+    wrap.classList.add('combo-open');
+  }
+  function closeCombo(wrap) {
+    if (!wrap) return;
+    var list = wrap.querySelector('.combo-list');
+    if (list) list.setAttribute('hidden', '');
+    wrap.classList.remove('combo-open');
+  }
+  document.addEventListener('focusin', function (e) {
+    var t = e.target;
+    if (t && t.classList && t.classList.contains('combo-in')) openCombo(t);
+  });
+  document.addEventListener('mousedown', function (e) {
+    var arrow = e.target.closest && e.target.closest('.combo-arrow');
+    if (arrow) {
+      e.preventDefault();
+      var inp = arrow.closest('.combo').querySelector('.combo-in');
+      if (inp) { inp.focus(); openCombo(inp); }
+    }
+    var opt = e.target.closest && e.target.closest('.combo-opt');
+    if (opt) {
+      e.preventDefault();
+      var wrap = opt.closest('.combo');
+      var sel = wrap.querySelector('.combo-sel'), inp2 = wrap.querySelector('.combo-in');
+      sel.value = opt.getAttribute('data-v');
+      inp2.value = opt.textContent.trim();
+      sel.removeAttribute('data-newtext');
+      comboBadge(wrap, false);
+      closeCombo(wrap);
+      sel.setAttribute('data-sync', 'in');
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  });
+  document.addEventListener('click', function (e) {
+    if (e.target.closest && e.target.closest('.combo')) return;
+    $$('.combo').forEach(closeCombo);
+  });
+  document.addEventListener('focusout', function (e) {
+    var t = e.target;
+    if (t && t.classList && t.classList.contains('combo-in')) {
+      var wrap = t.closest('.combo');
+      setTimeout(function () { closeCombo(wrap); }, 180);
+    }
+  });
   function comboInputFor(sel) {
     var wrap = sel.closest ? sel.closest('.combo') : null;
     return wrap ? wrap.querySelector('.combo-in') : null;
@@ -253,7 +315,15 @@
     }
   }
   document.addEventListener('input', function (e) {
-    if (e.target && e.target.classList && e.target.classList.contains('combo-in')) resolveCombo(e.target);
+    var t = e.target;
+    if (!t || !t.classList || !t.classList.contains('combo-in')) return;
+    var wrap = t.closest('.combo');
+    var list = wrap && wrap.querySelector('.combo-list');
+    if (list && !list.hasAttribute('hidden')) {
+      var sel = wrap.querySelector('.combo-sel');
+      list.innerHTML = comboListHTML(sel, t.value);
+    }
+    resolveCombo(t);
   });
   document.addEventListener('change', function (e) {
     var t = e.target;
@@ -271,16 +341,14 @@
     var wrap = sel.closest('.combo');
     if (!wrap) return;
     var inp = wrap.querySelector('.combo-in');
-    var dl = wrap.querySelector('datalist');
-    if (!inp || !dl) return;
-    dl.innerHTML = Array.prototype.map.call(sel.options, function (o) {
-      return '<option value="' + esc(o.textContent) + '"></option>';
-    }).join('');
+    if (!inp) return;
     if (sel.value !== '' && sel.options[sel.selectedIndex]) {
       inp.value = sel.options[sel.selectedIndex].textContent;
       sel.removeAttribute('data-newtext');
       comboBadge(wrap, false);
     }
+    var list = wrap.querySelector('.combo-list');
+    if (list && !list.hasAttribute('hidden')) list.innerHTML = comboListHTML(sel, '');
   }
   if (window.MutationObserver) {
     var comboObs = new MutationObserver(function (muts) {
@@ -2197,9 +2265,17 @@
     html += '<div class="kpis">' + whs.map(function (w) {
       var v = C.whValue(db, w.id);
       var items = db.items.filter(function (i) { return Math.abs(C.stockOf(db, i.id, w.id)) > 0.0001; }).length;
-      return '<div class="kpi" data-wh="' + w.id + '" style="cursor:pointer"><div class="k">' + esc(w.name) + (w.isDefault ? ' ★' : '') + '</div>' +
+      return '<div class="kpi" data-wh="' + w.id + '" style="cursor:pointer"><div class="k">' + esc(w.code || '') + ' • ' + esc(w.name) + (w.isDefault ? ' ★' : '') + '</div>' +
         '<div class="v">' + money(v) + ' ' + cur() + '</div><small>' + items + ' صنف</small></div>';
     }).join('') + '</div>';
+    html += '<div class="card"><div class="card-h"><h2>إكسيل لكل مخزن</h2></div><div class="card-b">' +
+      '<div class="hint" style="margin-bottom:6px">لكل مخزن: تصدير أرصدته، نموذج جاهز، أو استيراد أرصدة (الكمية في الملف بتبقى الرصيد النهائي، والفرق بيتسجل تسوية).</div>' +
+      whs.map(function (w) {
+        return '<div class="set-row"><div class="grow"><div class="lbl">' + esc(w.code || '') + ' • ' + esc(w.name) + '</div></div>' +
+          '<button class="btn sm" data-xl-wh="' + w.id + '" data-xl-act="export">تصدير</button>' +
+          '<button class="btn sm" data-xl-wh="' + w.id + '" data-xl-act="template">نموذج</button>' +
+          '<button class="btn sm" data-xl-wh="' + w.id + '" data-xl-act="import">استيراد</button></div>';
+      }).join('') + '</div></div>';
     html += '<div class="card"><div class="card-h"><h2>حركة جديدة</h2></div><div class="card-b"><div class="btn-row">' +
       '<button class="btn gold" id="newTransfer">تحويل بين المخازن</button>' +
       '<button class="btn" id="whGoItems">أرصدة الأصناف</button>' +
@@ -2214,6 +2290,16 @@
     html += Excel.bar('warehouses');
     main.innerHTML = html;
     main.addEventListener('click', function (e) {
+      var xw = e.target.closest('[data-xl-wh]');
+      if (xw) {
+        var wid = xw.getAttribute('data-xl-wh');
+        Excel.setWh(wid);
+        var act = xw.getAttribute('data-xl-act');
+        if (act === 'export') Excel.export('wh_stock');
+        if (act === 'template') Excel.template('wh_stock');
+        if (act === 'import') Excel.import('wh_stock');
+        return;
+      }
       var w = e.target.closest('[data-wh]');
       if (w) { openWarehouse(w.getAttribute('data-wh')); return; }
       var t = e.target.closest('[data-tr]');
@@ -2226,14 +2312,26 @@
 
   function openWarehouse(id) {
     var db = App.db, w = id ? C.whById(db, id) : null;
-    var body = fld('اسم المخزن', input('name', w ? w.name : '', { ph: 'مثال: مخزن الزيوت' })) +
+    var nextCode = (function () {
+      var n = 1, code;
+      do { code = 'WH-' + String(n).padStart(2, '0'); n++; }
+      while (C.warehouses(db).some(function (x) { return x.code === code; }));
+      return code;
+    })();
+    var body = '<div class="grid2">' +
+      fld('كود المخزن', input('code', w ? (w.code || '') : nextCode), 'المخازن بتترتب بالكود') +
       fld('النوع', select('kind', Object.keys(C.WH_KINDS).map(function (k) { return [k, C.WH_KINDS[k]]; }), w ? w.kind : 'main')) +
+      '</div>' +
+      fld('اسم المخزن', input('name', w ? w.name : '', { ph: 'مثال: مخزن الزيوت' })) +
       '<div class="hint">المخزن الرئيسي هو الافتراضي لأي حركة من غير مخزن محدد.</div>';
     openModal(w ? 'تعديل مخزن' : 'مخزن جديد', body, {
       onSave: function (root) {
         var f = readForm(root);
-        if (!f.name) { toast('اكتب اسم المخزن', true); return false; }
+        if (!f.name) { formErr(root, 'اكتب اسم المخزن', 'اسم المخزن مطلوب'); return false; }
+        var dupW = C.dupCode(C.warehouses(db), f.code, w ? w.id : null);
+        if (dupW) { formErr(root, 'كود المخزن ' + f.code + ' مستخدم بالفعل في «' + dupW.name + '» — غيّر الكود.', 'كود المخزن مكرر'); return false; }
         var obj = w || { id: C.uid('wh'), updatedAt: 1 };
+        obj.code = (f.code || '').trim().toUpperCase() || obj.code || nextCode;
         obj.name = f.name; obj.kind = f.kind; obj.updatedAt = Date.now();
         if (!w) db.warehouses.push(obj);
         save(); toast('اتحفظ المخزن');

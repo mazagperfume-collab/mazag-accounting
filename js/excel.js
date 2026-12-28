@@ -706,6 +706,78 @@
     }
   };
 
+  /* 7أ) أرصدة مخزن واحد — تصدير/نموذج/استيراد */
+  var whTarget = null;
+  function setWh(id) { whTarget = id; }
+  function whLabel() {
+    var w = C.whById(db(), whTarget) || {};
+    return (w.code ? w.code + ' • ' : '') + (w.name || 'مخزن');
+  }
+  SPECS.wh_stock = {
+    title: 'أرصدة المخزن',
+    exportSheets: function () {
+      var aoa = [['الكود', 'الصنف', 'الوحدة', 'الكمية', 'التكلفة', 'القيمة']];
+      db().items.forEach(function (i) {
+        var q = C.stockOf(db(), i.id, whTarget);
+        if (!q) return;
+        aoa.push([i.code || '', i.name, C.unitLabel(i.unit), C.num(q), C.num(i.cost), C.r2(q * C.num(i.cost))]);
+      });
+      return [{ name: ('أرصدة ' + whLabel()).slice(0, 31), aoa: aoa, widths: [12, 32, 10, 12, 12, 14] }];
+    },
+    template: function () {
+      var items = db().items.slice(0, 2);
+      var aoa = [['الكود', 'الصنف', 'الوحدة', 'الكمية', 'التكلفة']];
+      if (items.length) {
+        items.forEach(function (i) {
+          aoa.push([i.code || '', i.name, C.unitLabel(i.unit), C.num(C.stockOf(db(), i.id, whTarget)), C.num(i.cost)]);
+        });
+      } else {
+        aoa.push(['OIL-100', 'زيت عود هندي', 'جرام', 100, 0.35]);
+      }
+      return [
+        { name: ('أرصدة ' + whLabel()).slice(0, 31), aoa: aoa, widths: [12, 32, 10, 12, 12] },
+        { name: 'تعليمات', aoa: [
+          ['إزاي تستخدم الملف ده'],
+          [''],
+          ['1) الملف ده لأرصدة مخزن واحد: ' + whLabel()],
+          ['2) عمود «الكمية» هو الرصيد النهائي المطلوب في المخزن ده — مش حركة زيادة أو نقص.'],
+          ['3) لو كتبت كمية مختلفة عن الموجود، التطبيق يعمل تسوية (جرد) بالفرق ويعمل قيده.'],
+          ['4) سطر بكمية صفر بيصفّر رصيد الصنف في المخزن ده.'],
+          ['5) الأسماء بتتطابق بمرونة، وأي مشكلة بتوقف الاستيراد كله وتقولك السطر.']
+        ], widths: [90] }
+      ];
+    },
+    importable: true,
+    importFn: function (wb) {
+      var n = { added: 0, updated: 0, errors: [], notes: [] };
+      var rows = rowsOf(wb, 0);
+      if (!rows.length) { n.errors.push('الملف فاضي'); return n; }
+      if (!whTarget) { n.errors.push('اختار المخزن الأول'); return n; }
+      var h = mapHeader(rows[0]);
+      var seen = {};
+      rows.slice(1).forEach(function (r, idx) {
+        var line = idx + 2;
+        var nameOrCode = cell(r, h, ['الصنف', 'اسم الصنف', 'الكود']);
+        if (!nameOrCode) return;
+        var f = findItem(nameOrCode);
+        if (f && f.ambiguous) {
+          n.errors.push('السطر ' + line + ': أكتر من صنف مطابق لـ «' + nameOrCode + '» — ' + f.ambiguous.map(function (x) { return x.name; }).join('، '));
+          return;
+        }
+        if (!f || !f.item) { n.errors.push('السطر ' + line + ': صنف مش موجود — ' + nameOrCode); return; }
+        if (seen[f.item.id]) { n.errors.push('السطر ' + line + ': الصنف «' + f.item.name + '» متكرر في الملف'); return; }
+        seen[f.item.id] = true;
+        var qty = numv(r, h, ['الكمية', 'الرصيد']);
+        var cost = numv(r, h, ['التكلفة']);
+        var res = C.whSetQty(db(), f.item.id, whTarget, qty, cost);
+        if (res.error) { n.errors.push('السطر ' + line + ': ' + res.error); return; }
+        if (res.changed) n.updated++;
+      });
+      if (!n.errors.length && !n.updated) n.notes.push('مفيش فروق — الأرصدة زي ما هي');
+      return n;
+    }
+  };
+
   /* 7ب) المخازن */
   SPECS.warehouses = {
     title: 'المخازن',
@@ -957,5 +1029,5 @@
     if (b) exportVisibleTable();
   });
 
-  window.Excel = { bar: bar, export: doExport, template: doTemplate, import: doImport, exportVisibleTable: exportVisibleTable, ready: ready, specs: SPECS, createMissingItems: createMissingItems };
+  window.Excel = { bar: bar, export: doExport, template: doTemplate, import: doImport, exportVisibleTable: exportVisibleTable, ready: ready, specs: SPECS, createMissingItems: createMissingItems, setWh: setWh };
 })();
