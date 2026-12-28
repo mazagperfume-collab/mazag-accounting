@@ -6,7 +6,7 @@
   'use strict';
 
   /* رقم إصدار التطبيق — بيتحدث مع كل نشر (نفس رقم الكاش في sw.js و?v= في index.html) */
-  var APP_VERSION = '1.9.23';
+  var APP_VERSION = '1.9.24';
 
   /* ---------- أدوات عامة ---------- */
   function uid(p) {

@@ -1992,11 +1992,19 @@
   function renderReports(main) {
     var db = App.db;
     var types = [
+      ['salesDay', 'المبيعات باليوم'], ['salesMonth', 'المبيعات بالشهر'],
+      ['sales', 'المبيعات بالأصناف'], ['salesParty', 'المبيعات بالعميل'],
+      ['purch', 'المشتريات (موردين وأصناف)'], ['profit', 'الأرباح والهامش'],
+      ['stock', 'المخزون وقيمته'], ['moves', 'حركة الأصناف'], ['low', 'الأصناف تحت الحد الأدنى'],
+      ['cash', 'الخزينة والبنك (وارد/صادر/رصيد)'], ['prod', 'تكاليف وأوامر التصنيع'],
+      ['recipe', 'تكلفة المنتجات (التركيبات)'], ['vat', 'تقرير ضريبة القيمة المضافة'],
+      ['aging', 'أعمار الديون (عملاء وموردين)'],
       ['trial', 'ميزان المراجعة'], ['pl', 'قائمة الدخل (أرباح وخسائر)'], ['bs', 'الميزانية العمومية'],
-      ['ledger', 'دفتر الأستاذ'], ['statement', 'كشف حساب عميل/مورد'], ['vat', 'تقرير ضريبة القيمة المضافة'],
-      ['sales', 'تحليل المبيعات'], ['stock', 'جرد المخزون وقيمته'], ['recipe', 'تكلفة المنتجات (التركيبات)']
+      ['ledger', 'دفتر الأستاذ'], ['statement', 'كشف حساب عميل/مورد']
     ];
-    var html = pageTitle('التقارير', 'اختر التقرير والفترة', '');
+    var partyTypes = ['statement', 'salesParty', 'sales', 'salesDay', 'salesMonth', 'purch', 'aging', 'profit'];
+    var whTypes = ['stock', 'moves', 'prod', 'low'];
+    var html = pageTitle('التقارير', 'اختر التقرير والفترة — كل تقرير بيتصدّر إكسيل ويتطبع', '');
     html += periodBar();
     html += '<div class="card"><div class="card-b">' +
       '<div class="field"><label>التقرير</label><select id="repType">' +
@@ -2010,16 +2018,22 @@
     main.innerHTML = html;
     wirePeriod(main, function () { render(); });
     $('#repType').onchange = function () { reportType = this.value; render(); };
-    if (reportType === 'ledger') {
-      $('#repFilters').innerHTML = fld('الحساب', select('repAcc', C.accSort(db).map(function (a) { return [a.code, a.code + ' — ' + a.name]; }), repAcc || C.ACC.CASH));
-      $('[name=repAcc]').onchange = function () { repAcc = this.value; drawReport(); };
-    } else if (reportType === 'stock') {
-      $('#repFilters').innerHTML = fld('المخزن', select('repWh', nameOpts(C.warehouses(db), 'كل المخازن'), repWh));
-      $('[name=repWh]').onchange = function () { repWh = this.value; drawReport(); };
-    } else if (reportType === 'statement') {
-      $('#repFilters').innerHTML = fld('الطرف', select('repParty', [['', '— اختر —']].concat(db.parties.map(function (p) { return [p.id, p.name + (p.type === 'customer' ? ' (عميل)' : ' (مورد)')]; })), repParty));
-      $('[name=repParty]').onchange = function () { repParty = this.value; drawReport(); };
+    var f = '';
+    if (whTypes.indexOf(reportType) >= 0) {
+      f += fld('المخزن', select('repWh', nameOpts(C.warehouses(db), 'كل المخازن'), repWh));
     }
+    if (partyTypes.indexOf(reportType) >= 0) {
+      var plist = db.parties.slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'ar'); });
+      f += fld('العميل / المورد', select('repParty', [['', 'الكل']].concat(plist.map(function (x) { return [x.id, x.name + (x.type === 'customer' ? ' (عميل)' : ' (مورد)')]; })), repParty));
+    }
+    if (reportType === 'ledger') {
+      f += fld('الحساب', select('repAcc', C.accSort(db).map(function (a) { return [a.code, a.code + ' — ' + a.name]; }), repAcc || C.ACC.CASH));
+    }
+    $('#repFilters').innerHTML = f;
+    var whEl = $('[name=repWh]', main), pEl = $('[name=repParty]', main), acEl = $('[name=repAcc]', main);
+    if (whEl) whEl.onchange = function () { repWh = this.value; drawReport(); };
+    if (pEl) pEl.onchange = function () { repParty = this.value; drawReport(); };
+    if (acEl) acEl.onchange = function () { repAcc = this.value; drawReport(); };
     $('#repGo').onclick = drawReport;
     $('#repPrint').onclick = function () { var r = buildReport(); printHTML(r.print); };
     drawReport();
@@ -2114,20 +2128,7 @@
       out.print = docHead('تقرير ضريبة القيمة المضافة', C.periodLabel(p.from, p.to)) + h2;
     }
     if (reportType === 'sales') {
-      var map = {};
-      db.invoices.forEach(function (inv) {
-        if (!C.inPeriod(inv.date, p.from, p.to)) return;
-        if (inv.type !== 'sale' && inv.type !== 'sale_return') return;
-        var sign = inv.type === 'sale' ? 1 : -1;
-        inv.items.forEach(function (l) {
-          var k = l.itemId || l.name;
-          var m = map[k] || (map[k] = { name: l.name || itemName(l.itemId), qty: 0, sales: 0, cost: 0 });
-          m.qty += sign * C.num(l.qty);
-          m.sales += sign * C.num(l.qty) * C.num(l.price);
-          m.cost += sign * C.num(l.qty) * C.num(l.cost || 0);
-        });
-      });
-      var arr = Object.keys(map).map(function (k) { return map[k]; }).sort(function (a, b) { return b.sales - a.sales; });
+      var arr = salesRows();
       var body4 = arr.map(function (x) {
         var prof = x.sales - x.cost;
         return '<tr><td class="wrap">' + esc(x.name) + '</td><td class="num">' + C.qty(x.qty) + '</td><td class="num">' + money(x.sales) + '</td><td class="num">' + money(x.cost) + '</td><td class="num">' + money(prof) + '</td><td class="num">' + (x.sales ? money(prof / x.sales * 100) + '%' : '—') + '</td></tr>';
@@ -2139,6 +2140,278 @@
         '</tbody><tfoot><tr><td colspan="2">الإجمالي</td><td class="num">' + money(tot.s) + '</td><td class="num">' + money(tot.c) + '</td><td class="num">' + money(tot.s - tot.c) + '</td><td></td></tr></tfoot></table></div></div></div>';
       out.print = docHead('تحليل المبيعات', C.periodLabel(p.from, p.to)) +
         '<table><thead><tr><th>الصنف</th><th>الكمية</th><th>المبيعات</th><th>التكلفة</th><th>الربح</th></tr></thead><tbody>' + body4 + '</tbody></table>';
+    }
+    /* ---------- التقارير الجديدة ---------- */
+    function invInRange(inv) {
+      if (!C.inPeriod(inv.date, p.from, p.to)) return false;
+      if (repParty && inv.partyId !== repParty) return false;
+      return true;
+    }
+    function lineWhOk(l, inv) {
+      if (!repWh) return true;
+      return (l.wh || inv.wh || C.defaultWhId(db)) === repWh;
+    }
+    function salesRows() {
+      var map = {};
+      db.invoices.forEach(function (inv) {
+        if (!invInRange(inv)) return;
+        if (inv.type !== 'sale' && inv.type !== 'sale_return') return;
+        var sign = inv.type === 'sale' ? 1 : -1;
+        inv.items.forEach(function (l) {
+          if (!lineWhOk(l, inv)) return;
+          var k = l.itemId || l.name;
+          var m = map[k] || (map[k] = { name: l.name || itemName(l.itemId), qty: 0, sales: 0, cost: 0 });
+          m.qty += sign * C.num(l.qty);
+          m.sales += sign * C.num(l.qty) * C.num(l.price);
+          m.cost += sign * C.num(l.qty) * C.num(l.cost || 0);
+        });
+      });
+      return Object.keys(map).map(function (k) { return map[k]; }).sort(function (a, b) { return b.sales - a.sales; });
+    }
+    if (reportType === 'salesDay' || reportType === 'salesMonth') {
+      var byKey = {}, byMonth = reportType === 'salesMonth';
+      db.invoices.forEach(function (inv) {
+        if (!invInRange(inv)) return;
+        if (inv.type !== 'sale' && inv.type !== 'sale_return') return;
+        var sign = inv.type === 'sale' ? 1 : -1;
+        var t = inv.totals || C.invoiceTotals(inv);
+        var k = byMonth ? String(inv.date).slice(0, 7) : inv.date;
+        var m = byKey[k] || (byKey[k] = { net: 0, vat: 0, total: 0, cost: 0, n: 0 });
+        m.net += sign * t.subtotal; m.vat += sign * t.vat; m.total += sign * t.total; m.n += sign;
+        inv.items.forEach(function (l) { m.cost += sign * C.num(l.qty) * C.num(l.cost || 0); });
+      });
+      var keys = Object.keys(byKey).sort();
+      var rw = keys.map(function (k) {
+        var m = byKey[k], prof = m.net - m.cost;
+        var lbl = byMonth ? (function (mm) { var parts = mm.split('-'); return parts[1] + '/' + parts[0]; })(k) : C.fmtDate(k);
+        return '<tr><td>' + lbl + '</td><td class="num">' + C.qty(m.n) + '</td><td class="num">' + money(m.net) + '</td><td class="num">' + money(m.vat) + '</td>' +
+          '<td class="num"><b>' + money(m.total) + '</b></td><td class="num">' + money(m.cost) + '</td><td class="num" style="color:' + (prof >= 0 ? 'var(--green)' : 'var(--red)') + '">' + money(prof) + '</td>' +
+          '<td class="num">' + (m.net ? money(prof / m.net * 100) + '%' : '—') + '</td></tr>';
+      }).join('');
+      var tt = keys.reduce(function (a, k) { var m = byKey[k]; return { net: a.net + m.net, vat: a.vat + m.vat, total: a.total + m.total, cost: a.cost + m.cost, n: a.n + m.n }; }, { net: 0, vat: 0, total: 0, cost: 0, n: 0 });
+      out.title = 'المبيعات ' + (byMonth ? 'بالشهر' : 'باليوم');
+      var head = '<tr><th>' + (byMonth ? 'الشهر' : 'اليوم') + '</th><th class="num">فواتير</th><th class="num">الصافي</th><th class="num">الضريبة</th><th class="num">الإجمالي</th><th class="num">التكلفة</th><th class="num">الربح</th><th class="num">الهامش</th></tr>';
+      out.html = '<div class="card"><div class="card-b tight"><div class="tbl-wrap"><table class="tbl"><thead>' + head + '</thead><tbody>' +
+        (rw || '<tr><td colspan="8" class="empty">مفيش مبيعات في الفترة</td></tr>') +
+        '</tbody><tfoot><tr><td>الإجمالي</td><td class="num">' + C.qty(tt.n) + '</td><td class="num">' + money(tt.net) + '</td><td class="num">' + money(tt.vat) + '</td><td class="num">' + money(tt.total) + '</td><td class="num">' + money(tt.cost) + '</td><td class="num">' + money(tt.net - tt.cost) + '</td><td></td></tr></tfoot></table></div></div></div>';
+      out.print = docHead(out.title, C.periodLabel(p.from, p.to) + (repParty ? ' — ' + partyName(repParty) : '')) +
+        '<table><thead>' + head + '</thead><tbody>' + rw + '</tbody><tfoot><tr><th>الإجمالي</th><th class="num">' + C.qty(tt.n) + '</th><th class="num">' + money(tt.net) + '</th><th class="num">' + money(tt.vat) + '</th><th class="num">' + money(tt.total) + '</th><th class="num">' + money(tt.cost) + '</th><th class="num">' + money(tt.net - tt.cost) + '</th><th></th></tr></tfoot></table>';
+    }
+    if (reportType === 'salesParty') {
+      var mp = {};
+      db.invoices.forEach(function (inv) {
+        if (!invInRange(inv)) return;
+        if (inv.type !== 'sale' && inv.type !== 'sale_return') return;
+        var sign = inv.type === 'sale' ? 1 : -1;
+        var t = inv.totals || C.invoiceTotals(inv);
+        var k = inv.partyId || inv.partyName || '—';
+        var m = mp[k] || (mp[k] = { name: inv.partyName || partyName(inv.partyId) || '—', net: 0, total: 0, cost: 0, n: 0 });
+        m.net += sign * t.subtotal; m.total += sign * t.total; m.n += sign;
+        inv.items.forEach(function (l) { m.cost += sign * C.num(l.qty) * C.num(l.cost || 0); });
+      });
+      var arrP = Object.keys(mp).map(function (k) { return mp[k]; }).sort(function (a, b) { return b.total - a.total; });
+      var rwp = arrP.map(function (x) {
+        var prof = x.net - x.cost;
+        return '<tr><td class="wrap">' + esc(x.name) + '</td><td class="num">' + C.qty(x.n) + '</td><td class="num">' + money(x.net) + '</td>' +
+          '<td class="num"><b>' + money(x.total) + '</b></td><td class="num">' + money(prof) + '</td><td class="num">' + (x.net ? money(prof / x.net * 100) + '%' : '—') + '</td></tr>';
+      }).join('');
+      var tp = arrP.reduce(function (a, x) { return { net: a.net + x.net, total: a.total + x.total, cost: a.cost + x.cost, n: a.n + x.n }; }, { net: 0, total: 0, cost: 0, n: 0 });
+      out.title = 'المبيعات بالعميل';
+      var headp = '<tr><th>العميل</th><th class="num">فواتير</th><th class="num">الصافي</th><th class="num">الإجمالي</th><th class="num">الربح</th><th class="num">الهامش</th></tr>';
+      out.html = '<div class="card"><div class="card-b tight"><div class="tbl-wrap"><table class="tbl"><thead>' + headp + '</thead><tbody>' +
+        (rwp || '<tr><td colspan="6" class="empty">مفيش مبيعات في الفترة</td></tr>') +
+        '</tbody><tfoot><tr><td>الإجمالي</td><td class="num">' + C.qty(tp.n) + '</td><td class="num">' + money(tp.net) + '</td><td class="num">' + money(tp.total) + '</td><td class="num">' + money(tp.net - tp.cost) + '</td><td></td></tr></tfoot></table></div></div></div>';
+      out.print = docHead('المبيعات بالعميل', C.periodLabel(p.from, p.to)) +
+        '<table><thead>' + headp + '</thead><tbody>' + rwp + '</tbody><tfoot><tr><th>الإجمالي</th><th class="num">' + C.qty(tp.n) + '</th><th class="num">' + money(tp.net) + '</th><th class="num">' + money(tp.total) + '</th><th class="num">' + money(tp.net - tp.cost) + '</th><th></th></tr></tfoot></table>';
+    }
+    if (reportType === 'purch') {
+      var msup = {}, mitem = {};
+      db.invoices.forEach(function (inv) {
+        if (!invInRange(inv)) return;
+        if (inv.type !== 'purchase' && inv.type !== 'purchase_return') return;
+        var sign = inv.type === 'purchase' ? 1 : -1;
+        var t = inv.totals || C.invoiceTotals(inv);
+        var k = inv.partyId || inv.partyName || '—';
+        var m = msup[k] || (msup[k] = { name: inv.partyName || partyName(inv.partyId) || '—', net: 0, vat: 0, total: 0, n: 0 });
+        m.net += sign * t.subtotal; m.vat += sign * t.vat; m.total += sign * t.total; m.n += sign;
+        inv.items.forEach(function (l) {
+          if (!lineWhOk(l, inv)) return;
+          var kk = l.itemId || l.name;
+          var mi = mitem[kk] || (mitem[kk] = { name: l.name || itemName(l.itemId), qty: 0, total: 0 });
+          mi.qty += sign * C.num(l.qty);
+          mi.total += sign * C.num(l.qty) * C.num(l.price);
+        });
+      });
+      var arrS = Object.keys(msup).map(function (k) { return msup[k]; }).sort(function (a, b) { return b.total - a.total; });
+      var arrI = Object.keys(mitem).map(function (k) { return mitem[k]; }).sort(function (a, b) { return b.total - a.total; });
+      var rws = arrS.map(function (x) {
+        return '<tr><td class="wrap">' + esc(x.name) + '</td><td class="num">' + C.qty(x.n) + '</td><td class="num">' + money(x.net) + '</td><td class="num">' + money(x.vat) + '</td><td class="num"><b>' + money(x.total) + '</b></td></tr>';
+      }).join('');
+      var rwi = arrI.map(function (x) {
+        return '<tr><td class="wrap">' + esc(x.name) + '</td><td class="num">' + C.qty(x.qty) + '</td><td class="num"><b>' + money(x.total) + '</b></td></tr>';
+      }).join('');
+      var ts = arrS.reduce(function (a, x) { return { net: a.net + x.net, vat: a.vat + x.vat, total: a.total + x.total }; }, { net: 0, vat: 0, total: 0 });
+      out.title = 'المشتريات';
+      out.html = '<div class="card"><div class="card-b tight"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>المورد</th><th class="num">فواتير</th><th class="num">الصافي</th><th class="num">الضريبة</th><th class="num">الإجمالي</th></tr></thead><tbody>' +
+        (rws || '<tr><td colspan="5" class="empty">مفيش مشتريات في الفترة</td></tr>') +
+        '</tbody><tfoot><tr><td>الإجمالي</td><td></td><td class="num">' + money(ts.net) + '</td><td class="num">' + money(ts.vat) + '</td><td class="num">' + money(ts.total) + '</td></tr></tfoot></table></div></div></div>' +
+        '<div class="card"><div class="card-h"><h2>المشتريات بالأصناف</h2></div><div class="card-b tight"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>الصنف</th><th class="num">الكمية</th><th class="num">القيمة</th></tr></thead><tbody>' +
+        (rwi || '<tr><td colspan="3" class="empty">—</td></tr>') + '</tbody></table></div></div></div>';
+      out.print = docHead('المشتريات', C.periodLabel(p.from, p.to)) +
+        '<table><thead><tr><th>المورد</th><th>فواتير</th><th>الصافي</th><th>الضريبة</th><th>الإجمالي</th></tr></thead><tbody>' + rws + '</tbody>' +
+        '<tfoot><tr><th colspan="2">الإجمالي</th><th class="num">' + money(ts.net) + '</th><th class="num">' + money(ts.vat) + '</th><th class="num">' + money(ts.total) + '</th></tr></tfoot></table>' +
+        '<h3 style="margin-top:12px">المشتريات بالأصناف</h3><table><thead><tr><th>الصنف</th><th>الكمية</th><th>القيمة</th></tr></thead><tbody>' + rwi + '</tbody></table>';
+    }
+    if (reportType === 'profit') {
+      var rowsQ = salesRows();
+      var tq = rowsQ.reduce(function (a, x) { return { sales: a.sales + x.sales, cost: a.cost + x.cost }; }, { sales: 0, cost: 0 });
+      var pl2 = C.incomeStatement(db, p.from, p.to);
+      var gross = tq.sales - tq.cost;
+      var rwq = rowsQ.map(function (x) {
+        var prof = x.sales - x.cost;
+        return '<tr><td class="wrap">' + esc(x.name) + '</td><td class="num">' + C.qty(x.qty) + '</td><td class="num">' + money(x.sales) + '</td><td class="num">' + money(x.cost) + '</td>' +
+          '<td class="num" style="color:' + (prof >= 0 ? 'var(--green)' : 'var(--red)') + '">' + money(prof) + '</td><td class="num">' + (x.sales ? money(prof / x.sales * 100) + '%' : '—') + '</td></tr>';
+      }).join('');
+      var summary = '<table class="tbl"><tbody>' +
+        '<tr><td>إجمالي المبيعات (بدون ضريبة)</td><td class="num">' + money(tq.sales) + '</td></tr>' +
+        '<tr><td>تكلفة البضاعة المباعة</td><td class="num">' + money(tq.cost) + '</td></tr>' +
+        '<tr class="total-row"><td>الربح الإجمالي</td><td class="num" style="color:' + (gross >= 0 ? 'var(--green)' : 'var(--red)') + '">' + money(gross) + ' — ' + (tq.sales ? money(gross / tq.sales * 100) + '%' : '—') + '</td></tr>' +
+        '<tr><td>المصروفات التشغيلية</td><td class="num">' + money(pl2.totalExpense) + '</td></tr>' +
+        '<tr class="total-row"><td>' + (pl2.profit >= 0 ? 'صافي الربح' : 'صافي الخسارة') + '</td><td class="num" style="color:' + (pl2.profit >= 0 ? 'var(--green)' : 'var(--red)') + '">' + money(pl2.profit) + '</td></tr>' +
+        '</tbody></table>';
+      out.title = 'الأرباح والهامش';
+      out.html = '<div class="card"><div class="card-b">' + summary + '</div></div>' +
+        '<div class="card"><div class="card-h"><h2>الربح لكل صنف</h2></div><div class="card-b tight"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>الصنف</th><th class="num">الكمية</th><th class="num">المبيعات</th><th class="num">التكلفة</th><th class="num">الربح</th><th class="num">الهامش</th></tr></thead><tbody>' +
+        (rwq || '<tr><td colspan="6" class="empty">مفيش مبيعات في الفترة</td></tr>') + '</tbody></table></div></div></div>';
+      out.print = docHead('الأرباح والهامش', C.periodLabel(p.from, p.to)) + summary +
+        '<h3 style="margin-top:12px">الربح لكل صنف</h3><table><thead><tr><th>الصنف</th><th>الكمية</th><th>المبيعات</th><th>التكلفة</th><th>الربح</th><th>الهامش</th></tr></thead><tbody>' + rwq + '</tbody></table>';
+    }
+    if (reportType === 'moves') {
+      var whIdM = repWh || null;
+      var rowsM = [];
+      db.items.slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'ar'); }).forEach(function (i) {
+        var open = 0, inQ = 0, outQ = 0, has = false;
+        db.moves.forEach(function (m) {
+          if (m.itemId !== i.id) return;
+          var w = m.wh || C.defaultWhId(db);
+          if (whIdM && w !== whIdM) return;
+          var q = C.num(m.qty);
+          if (m.date < p.from) open += q;
+          else if (m.date <= p.to) { has = true; if (q > 0) inQ += q; else outQ += -q; }
+        });
+        if (!has && Math.abs(open) < 0.0001) return;
+        rowsM.push({ code: i.code || '', name: i.name, unit: C.unitLabel(i.unit), open: open, inQ: inQ, outQ: outQ, close: open + inQ - outQ });
+      });
+      var rwm = rowsM.map(function (x) {
+        return '<tr><td>' + esc(x.code) + '</td><td class="wrap">' + esc(x.name) + '</td><td class="num">' + C.qty(x.open) + '</td>' +
+          '<td class="num" style="color:var(--green)">' + C.qty(x.inQ) + '</td><td class="num" style="color:var(--red)">' + C.qty(x.outQ) + '</td>' +
+          '<td class="num"><b>' + C.qty(x.close) + '</b> ' + esc(x.unit) + '</td></tr>';
+      }).join('');
+      out.title = 'حركة الأصناف' + (whIdM ? ' — ' + C.whName(db, whIdM) : '');
+      var headm = '<tr><th>الكود</th><th>الصنف</th><th class="num">رصيد أول</th><th class="num">وارد</th><th class="num">صادر</th><th class="num">رصيد آخر</th></tr>';
+      out.html = '<div class="card"><div class="card-b tight"><div class="tbl-wrap"><table class="tbl"><thead>' + headm + '</thead><tbody>' +
+        (rwm || '<tr><td colspan="6" class="empty">مفيش حركة في الفترة</td></tr>') + '</tbody></table></div></div></div>';
+      out.print = docHead(out.title, C.periodLabel(p.from, p.to)) + '<table><thead>' + headm + '</thead><tbody>' + rwm + '</tbody></table>';
+    }
+    if (reportType === 'low') {
+      var lows = db.items.filter(function (i) {
+        var q = C.stockOf(db, i.id, repWh || null);
+        return C.num(i.minQty) > 0 && q <= C.num(i.minQty);
+      }).sort(function (a, b) { return (C.stockOf(db, a.id, repWh || null) - C.num(a.minQty)) - (C.stockOf(db, b.id, repWh || null) - C.num(b.minQty)); });
+      var rwl = lows.map(function (i) {
+        var q = C.stockOf(db, i.id, repWh || null);
+        return '<tr><td>' + esc(i.code || '') + '</td><td class="wrap">' + esc(i.name) + '</td><td class="num">' + C.qty(q) + ' ' + esc(C.unitLabel(i.unit)) + '</td>' +
+          '<td class="num">' + C.qty(i.minQty) + '</td><td class="num" style="color:var(--red)">' + C.qty(Math.max(C.num(i.minQty) - q, 0)) + '</td></tr>';
+      }).join('');
+      out.title = 'أصناف تحت الحد الأدنى';
+      var headl = '<tr><th>الكود</th><th>الصنف</th><th class="num">المخزون</th><th class="num">الحد الأدنى</th><th class="num">الناقص</th></tr>';
+      out.html = '<div class="card"><div class="card-b tight"><div class="tbl-wrap"><table class="tbl"><thead>' + headl + '</thead><tbody>' +
+        (rwl || '<tr><td colspan="5" class="empty">كل الأصناف فوق الحد الأدنى</td></tr>') + '</tbody></table></div></div></div>';
+      out.print = docHead('أصناف تحت الحد الأدنى', 'كما في ' + C.fmtDate(today())) + '<table><thead>' + headl + '</thead><tbody>' + rwl + '</tbody></table>';
+    }
+    if (reportType === 'cash') {
+      var rowsC = (db.cash || []).map(function (c) {
+        var op = C.accountBalance(db, c.account, C.addDays(p.from, -1));
+        var lr = C.ledgerRows(db, c.account, p.from, p.to);
+        var din = lr.reduce(function (a, r) { return a + C.num(r.debit); }, 0);
+        var dout = lr.reduce(function (a, r) { return a + C.num(r.credit); }, 0);
+        return { name: c.name, acc: c.account, open: op, inQ: din, outQ: dout, close: op + din - dout, rows: lr };
+      });
+      var rwc = rowsC.map(function (x) {
+        return '<tr><td class="wrap">' + esc(x.name) + '</td><td class="num">' + money(x.open) + '</td><td class="num" style="color:var(--green)">' + money(x.inQ) + '</td>' +
+          '<td class="num" style="color:var(--red)">' + money(x.outQ) + '</td><td class="num"><b>' + money(x.close) + '</b></td></tr>';
+      }).join('');
+      var allRows = [];
+      rowsC.forEach(function (x) { x.rows.forEach(function (r) { allRows.push({ date: r.date, acc: x.name, desc: r.desc, debit: r.debit, credit: r.credit, bal: r.balance }); }); });
+      allRows.sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); });
+      var rwcm = allRows.map(function (r) {
+        return '<tr><td>' + C.fmtDate(r.date) + '</td><td class="wrap">' + esc(r.acc) + '</td><td class="wrap">' + esc(r.desc) + '</td>' +
+          '<td class="num">' + (r.debit ? money(r.debit) : '') + '</td><td class="num">' + (r.credit ? money(r.credit) : '') + '</td><td class="num">' + money(r.bal) + '</td></tr>';
+      }).join('');
+      out.title = 'الخزينة والبنك';
+      out.html = '<div class="card"><div class="card-b tight"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>الخزينة</th><th class="num">رصيد أول</th><th class="num">وارد</th><th class="num">صادر</th><th class="num">رصيد آخر</th></tr></thead><tbody>' +
+        (rwc || '<tr><td colspan="5" class="empty">مفيش خزائن</td></tr>') + '</tbody></table></div></div></div>' +
+        '<div class="card"><div class="card-h"><h2>حركة الفترة</h2></div><div class="card-b tight"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>التاريخ</th><th>الخزينة</th><th>البيان</th><th class="num">وارد</th><th class="num">صادر</th><th class="num">الرصيد</th></tr></thead><tbody>' +
+        (rwcm || '<tr><td colspan="6" class="empty">مفيش حركة في الفترة</td></tr>') + '</tbody></table></div></div></div>';
+      out.print = docHead('الخزينة والبنك', C.periodLabel(p.from, p.to)) +
+        '<table><thead><tr><th>الخزينة</th><th>رصيد أول</th><th>وارد</th><th>صادر</th><th>رصيد آخر</th></tr></thead><tbody>' + rwc + '</tbody></table>' +
+        '<h3 style="margin-top:12px">حركة الفترة</h3><table><thead><tr><th>التاريخ</th><th>الخزينة</th><th>البيان</th><th>وارد</th><th>صادر</th><th>الرصيد</th></tr></thead><tbody>' + rwcm + '</tbody></table>';
+    }
+    if (reportType === 'prod') {
+      var prs = (db.productions || []).filter(function (x) {
+        if (!C.inPeriod(x.date, p.from, p.to)) return false;
+        if (repWh && (x.wh || '') !== repWh) return false;
+        return true;
+      }).sort(function (a, b) { return (b.date + b.no).localeCompare(a.date + a.no); });
+      var rwp2 = prs.map(function (x) {
+        var r = C.recipeById(db, x.recipeId) || {};
+        var prd = C.itemById(db, r.productId) || {};
+        return '<tr><td>' + esc(x.no) + '</td><td>' + C.fmtDate(x.date) + '</td><td class="wrap">' + esc(r.name || '') + '</td>' +
+          '<td class="num">' + C.qty(x.qty) + ' ' + esc(C.unitLabel(prd.unit)) + '</td><td class="num">' + money(x.unitCost) + '</td>' +
+          '<td class="num"><b>' + money(x.totalCost) + '</b></td><td>' + (x.status === 'wip' ? 'تحت التشغيل' : 'تم') + '</td></tr>';
+      }).join('');
+      var tp2 = prs.reduce(function (a, x) { return { qty: a.qty + C.num(x.qty), cost: a.cost + C.num(x.totalCost) }; }, { qty: 0, cost: 0 });
+      out.title = 'تكاليف وأوامر التصنيع';
+      var headpr = '<tr><th>رقم</th><th>التاريخ</th><th>التركيبة</th><th class="num">الكمية</th><th class="num">تكلفة الوحدة</th><th class="num">إجمالي التكلفة</th><th>الحالة</th></tr>';
+      out.html = '<div class="card"><div class="card-b tight"><div class="tbl-wrap"><table class="tbl"><thead>' + headpr + '</thead><tbody>' +
+        (rwp2 || '<tr><td colspan="7" class="empty">مفيش أوامر تصنيع في الفترة</td></tr>') +
+        '</tbody><tfoot><tr><td colspan="3">الإجمالي</td><td class="num">' + C.qty(tp2.qty) + '</td><td></td><td class="num">' + money(tp2.cost) + '</td><td></td></tr></tfoot></table></div></div></div>';
+      out.print = docHead('تكاليف وأوامر التصنيع', C.periodLabel(p.from, p.to)) +
+        '<table><thead>' + headpr + '</thead><tbody>' + rwp2 + '</tbody><tfoot><tr><th colspan="3">الإجمالي</th><th class="num">' + C.qty(tp2.qty) + '</th><th></th><th class="num">' + money(tp2.cost) + '</th><th></th></tr></tfoot></table>';
+    }
+    if (reportType === 'aging') {
+      var todayIso = C.todayISO();
+      function ageOf(d) {
+        var days = Math.round((new Date(todayIso) - new Date(d)) / 86400000);
+        if (days <= 30) return 0; if (days <= 60) return 1; if (days <= 90) return 2; return 3;
+      }
+      var mAg = {};
+      db.parties.forEach(function (pt) {
+        if (repParty && pt.id !== repParty) return;
+        var bal = C.partyBalance(db, pt.id, p.to);
+        if (Math.abs(bal) < 0.01) return;
+        mAg[pt.id] = { name: pt.name, type: pt.type, b: [0, 0, 0, 0], bal: bal };
+      });
+      db.invoices.forEach(function (inv) {
+        if (inv.type !== 'sale' && inv.type !== 'purchase') return;
+        if (inv.date > p.to) return;
+        var rec = mAg[inv.partyId];
+        if (!rec) return;
+        var t = inv.totals || C.invoiceTotals(inv);
+        rec.b[ageOf(inv.date)] += C.num(t.total);
+      });
+      var arrAg = Object.keys(mAg).map(function (k) { return mAg[k]; }).sort(function (a, b) { return Math.abs(b.bal) - Math.abs(a.bal); });
+      var rwa = arrAg.map(function (x) {
+        return '<tr><td class="wrap">' + esc(x.name) + '</td><td>' + (x.type === 'customer' ? 'عميل' : 'مورد') + '</td>' +
+          '<td class="num">' + money(x.b[0]) + '</td><td class="num">' + money(x.b[1]) + '</td><td class="num">' + money(x.b[2]) + '</td><td class="num">' + money(x.b[3]) + '</td>' +
+          '<td class="num"><b>' + money(Math.abs(x.bal)) + '</b> ' + (x.bal > 0 ? 'مدين' : 'دائن') + '</td></tr>';
+      }).join('');
+      out.title = 'أعمار الديون';
+      var heada = '<tr><th>الطرف</th><th>النوع</th><th class="num">0–30 يوم</th><th class="num">31–60</th><th class="num">61–90</th><th class="num">أكثر من 90</th><th class="num">الرصيد</th></tr>';
+      out.html = '<div class="card"><div class="card-b tight"><div class="tbl-wrap"><table class="tbl"><thead>' + heada + '</thead><tbody>' +
+        (rwa || '<tr><td colspan="7" class="empty">مفيش أرصدة مفتوحة</td></tr>') + '</tbody></table></div></div></div>' +
+        '<div class="hint" style="margin:0 2px">الأعمدة الأولى توزيع إجمالي فواتير الطرف حسب عمر الفاتورة، والعمود الأخير هو رصيده الفعلي بعد الدفعات.</div>';
+      out.print = docHead('أعمار الديون', 'كما في ' + C.fmtDate(p.to)) + '<table><thead>' + heada + '</thead><tbody>' + rwa + '</tbody></table>';
     }
     if (reportType === 'recipe') {
       var recs = (db.recipes || []);

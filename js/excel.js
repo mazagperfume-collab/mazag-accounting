@@ -1025,8 +1025,14 @@
   /* تصدير الجدول الظاهر في التقارير */
   function exportVisibleTable() {
     var out = document.getElementById('repOut');
-    var table = out && out.querySelector('table');
-    if (!table) { window.App.toast('مفيش جدول في التقرير', true); return; }
+    var tables = out ? Array.prototype.slice.call(out.querySelectorAll('table')) : [];
+    if (!tables.length) { window.App.toast('مفيش جدول في التقرير', true); return; }
+    // بنصدّر أكبر جدول في التقرير (جدول التفاصيل مش ملخص صغير)
+    var table = tables[0], best = -1;
+    tables.forEach(function (t) {
+      var n = t.querySelectorAll('tbody tr').length;
+      if (n > best) { best = n; table = t; }
+    });
     var aoa = Array.prototype.map.call(table.querySelectorAll('tr'), function (tr) {
       return Array.prototype.map.call(tr.children, function (td) { return String(td.textContent || '').trim(); });
     });
